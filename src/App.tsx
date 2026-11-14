@@ -486,12 +486,6 @@ export default function App() {
     finally { restoringRef.current = false; refreshInteractionLock(); }
   };
 
-  const saved = storeRef.current?.baseline;
-  const localSaveState = saveError ? '本地保存失败' : !ready ? '正在读取本地数据' : hasPendingTaskEdits()
-    ? '有未提交内容 · 回车或保存' : !saved || !same(saved.agenda, agenda) || !same(saved.settings, settings)
-      || !same(saved.dailyMemos, dailyMemos) || !same(saved.dailyDiaries ?? {}, dailyDiaries)
-      || !same(saved.dailyMemoSchedules, dailyMemoSchedules) ? '正在保存本地数据' : '本地已保存';
-
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
     {updating && <div className="save-error" role="status">正在保存当前完整版本并准备更新，请稍候…</div>}
@@ -499,8 +493,8 @@ export default function App() {
     <div ref={interactionRoot} inert={interactionLocked} aria-disabled={interactionLocked} style={{ display: 'contents' }}
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
-    <TitleBar onSettings={() => setSettingsOpen(true)} taskCount={tasks.filter((task) => !task.completed).length}
-      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} onHistory={() => void openHistory()} onCloud={() => {setCloudSection('share');setCloudOpen(true);}} onPhone={() => {setCloudSection('phone');setCloudOpen(true);}} saveState={localSaveState} syncState={cloud.busy ? '正在同步' : cloud.status.error ? '云端待重试' : cloud.status.connectionState === 'connected' ? '云端已连接' : '本机使用'} cloudError={!!cloud.status.error} disabled={interactionLocked} />
+    <TitleBar onSettings={() => setSettingsOpen(true)}
+      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} onHistory={() => void openHistory()} onCloud={() => {setCloudSection('share');setCloudOpen(true);}} cloudError={!!cloud.status.error} disabled={interactionLocked} />
     {settings.calendarOpen ? <CalendarPanel today={today} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));

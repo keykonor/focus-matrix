@@ -1,6 +1,5 @@
 interface Props {
   onSettings: () => void;
-  taskCount: number;
   today: string;
   calendarOpen: boolean;
   onCalendar: () => void;
@@ -11,13 +10,11 @@ interface Props {
   onCloud: () => void;
   onPhone?: () => void;
   onImport?: () => void;
-  saveState?: string;
-  syncState?: string;
   cloudError?: boolean;
   disabled?: boolean;
 }
 
-export function TitleBar({ onSettings, taskCount, today, calendarOpen, onCalendar, onHistory, onSave, saving, onCloud, onImport, saveState, syncState, cloudError, disabled }: Props) {
+export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onHistory, onSave, saving, onCloud, onImport, cloudError, disabled }: Props) {
   return <header className="title-bar">
     <div className="title-start">
       <button className="calendar-button" type="button" onClick={onCalendar} disabled={disabled}
@@ -39,11 +36,6 @@ export function TitleBar({ onSettings, taskCount, today, calendarOpen, onCalenda
       <button className="history-button records-button" type="button" disabled={disabled} onClick={onHistory}>历史与仓库</button>
       <button className={`history-button cloud-button${cloudError ? ' cloud-pending' : ''}`} type="button" disabled={disabled} onClick={onCloud}>同步与分享</button>
       <button className="settings-button" type="button" disabled={disabled} onClick={onSettings} aria-label="打开设置" title="设置">⚙</button>
-    </div>
-    <div className="title-status">
-      <span className="task-count">{taskCount} 项待办</span>
-      {saveState && <span role="status">{saveState}</span>}
-      {syncState && <span role="status" className={cloudError ? 'cloud-pending' : undefined}>{syncState}</span>}
     </div>
   </header>;
 }

@@ -109,7 +109,7 @@ try {
   await wait("document.querySelector('.import-button')?.disabled === false");
   const actionLabels = () => evaluate("[...document.querySelectorAll('.title-actions button')].map(button => button.textContent.trim())");
   assert.deepEqual(await actionLabels(), ['导入信息', '保存', '历史与仓库', '同步与分享', '⚙']);
-  await wait("/本地.*(云端|已同步|本机使用)/.test(document.querySelector('.title-status').textContent)");
+  assert.equal(await evaluate("document.querySelector('.title-bar .title-status') === null"), true);
 
   await click('.calendar-button');
   await wait("document.querySelector('.calendar-panel')");
@@ -177,7 +177,7 @@ try {
   await key('Escape', 27);
   await wait("!document.querySelector('.settings-modal')");
   assert.deepEqual(errors, []);
-  console.log('Product navigation, local and cloud status, grouped settings, theme/density reload, keyboard focus, and responsive layout: OK');
+  console.log('Product navigation, grouped settings, theme/density reload, keyboard focus, and responsive layout: OK');
 } finally {
   socket?.close();
   browser.kill();
