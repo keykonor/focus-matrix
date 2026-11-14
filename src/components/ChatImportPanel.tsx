@@ -111,6 +111,9 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
     const current = () => mounted.current && active.current === request;
     processing.current = true;
     setBusy(true);
+    setSourceSnapshot('');
+    setPreview([]);
+    setLayoutChoices({});
     setMessage(images.length ? '正在本机识别截图…' : '正在用本地千问提取关键事项…');
     try {
       let source = text;
@@ -126,17 +129,26 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
         if (source.length > 12_000) throw Error('本批文字和截图超过 12,000 字，请移除部分截图或缩短文字后重试。');
       }
       if (!current()) return;
+      setSourceSnapshot(source);
       setMessage('正在用本地千问提取关键事项…');
       const input = buildChatExtractionInput(source, reference);
       request.native = true;
-      const output = await invoke<string>('extract_chat_events', { input, requestId: request.requestId });
+      let output: string;
+      let localFallback = false;
+      try {
+        output = await invoke<string>('extract_chat_events', { input, requestId: request.requestId });
+      } catch (cause) {
+        if (!current()) return;
+        output = '{"events":[]}';
+        if (!previewChatEvents(output, source, reference).length) throw cause;
+        localFallback = true;
+      }
       if (!current()) return;
       const entries = previewChatEvents(output, source, reference);
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
-      setSourceSnapshot(source);
-      setMessage(entries.length ? '已提取 ' + entries.length + ' 条关键事项，等待确认。' : '没有找到需要记录的事项。');
+      setMessage(entries.length ? (localFallback ? '模型暂不可用，已从原文提取 ' : '已提取 ') + entries.length + ' 条事项，等待确认。' : '没有找到可安排的事项。请核对「本批提取原文」。');
     } catch (cause) {
       if (current()) setMessage(typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '提取失败，请重试。');
     } finally {
@@ -264,6 +276,7 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
         <button type="button" className="chat-button chat-primary" disabled={!canExtract} onClick={() => void extract()}>提取并预览</button>
         {busy && active.current && <button type="button" className="chat-button" onClick={() => void cancel()}>取消提取</button>}
       </div>
+      <p role="status" className="chat-status" data-busy={busy}>{message}</p>
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
           <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={busy}
@@ -271,7 +284,6 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
       </ul>}
       <div className="chat-source-footer">
         <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
-        <p role="status" className="chat-status" data-busy={busy}>{message}</p>
       </div>
     </section>
     <section className="chat-import-preview" aria-labelledby="chat-preview-heading">

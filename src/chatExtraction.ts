@@ -148,6 +148,27 @@ function inferPeriod(source: string) {
   return periods.size === 1 ? [...periods][0] : undefined;
 }
 
+function labeledDeadline(evidence: string, reference?: string): ChatPreview | undefined {
+  // OCR can render lowercase L in “ddl” as uppercase I. Require a date
+  // expression and a description so ordinary prose cannot become a deadline.
+  const match = evidence.normalize('NFKC').match(/^(.{1,150}?)\s*(?:dd[lI]|截止(?:时间)?)\s*[:：为]?\s*(.+)$/i);
+  if (!match) return;
+  const schedule = compact(match[2]);
+  if (!/^(?:(?:\d{4}[年./-])?\d{1,2}[月./-]\d{1,2}|\d{1,2}[日号]|今[天早晚]|明[天早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天])/.test(schedule)) return;
+  let date = dateEvidence(schedule, reference);
+  const midnight = /(?:[日号]|今晚|明晚)(?:夜里|晚上|晚)?(?:午夜|(?:十二|12)点(?:整)?|24:00)(?:前|截止)?$/.test(schedule) &&
+    !/(?:[日号])(?:早|上午|中午|下午)/.test(schedule);
+  // A bare “日12点” is ambiguous. Advance only for an explicitly late-night time.
+  const nextMidnight = midnight && /晚|夜|午夜|24:00/.test(schedule);
+  if (nextMidnight && date) date = offsetDate(dateFromKey(date), 1);
+  const clockTimes = [...sourceClockTimes(schedule.replace(/([日号])晚(?=\d|[零一二两三四五六七八九十])/g, '$1晚上'))];
+  const time = nextMidnight ? '00:00' : clockTimes.length === 1 ? clockTimes[0] : undefined;
+  const hour = time ? Number(time.slice(0, 2)) : undefined;
+  const period = hour === undefined ? inferPeriod(schedule) ?? (/[日号]晚(?:前|截止)?$/.test(schedule) ? 'evening' : undefined) : chatPeriodForHour(hour);
+  return { text: match[1].trim(), date, hour, minute: time ? Number(time.slice(3)) : undefined,
+    period, deadline: true, sourceText: evidence };
+}
+
 export function previewChatEvents(output: string, source: string, reference?: string): ChatPreview[] {
   let result: unknown;
   try { result = JSON.parse(output); }
@@ -160,6 +181,8 @@ export function previewChatEvents(output: string, source: string, reference?: st
   const events = result.events.slice(0, 24).filter((value): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && taskDescription(value.title, 150) &&
       (value.kind === 'event' || value.kind === 'deadline')));
+  if (!events.length) return clauses.map(({ text, base }) => labeledDeadline(text, base))
+    .filter((entry): entry is ChatPreview => entry !== undefined).slice(0, 24);
   const durationDeadline = events.length === 1 && events[0].kind === 'deadline' ? exactDurationDeadline(source) : undefined;
   const activity = events.find(event => event.kind === 'event');
   const formDeadline = events.find(event => event.kind === 'deadline' && /填表|表格|提交|报送/.test(field(event.title, 150)));
@@ -194,15 +217,18 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const quotedClauses = quoted ? clauses.filter(clause =>
       compact(quoted).includes(compact(clause.text)) || compact(clause.text).includes(compact(quoted))) : [];
     const quotedBases = new Set(quotedClauses.map(clause => clause.base));
-    const evidence = quoted ?? bound?.text ?? (durationDeadline ? source : '');
+    // Prefer the actual content line when a model quotes the enclosing screenshot header as well.
+    const evidence = bound?.text && quoted && /^【截图 \d+】/.test(quoted) ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : '');
     const base = quoted ? quotedBases.size === 1 ? [...quotedBases][0] : undefined : bound?.base;
+    const labeled = deadline ? labeledDeadline(evidence, base) : undefined;
     const evidenceTimes = sourceClockTimes(evidence);
-    const time = durationDeadline?.time ?? (proposedTime && evidenceTimes.has(proposedTime) ? proposedTime : undefined);
-    const date = durationDeadline?.date ?? dateEvidence(evidence, base);
+    const time = durationDeadline?.time ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
+      (proposedTime && evidenceTimes.has(proposedTime) ? proposedTime : undefined);
+    const date = durationDeadline?.date ?? (labeled ? labeled.date : dateEvidence(evidence, base));
     const proposedEnd = clock(event.end);
     const endTime = time && !deadline && proposedEnd && proposedEnd > time && evidenceTimes.has(proposedEnd) ? proposedEnd : undefined;
     const hour = time === undefined ? undefined : Number(time.slice(0, 2));
-    const period = hour === undefined ? inferPeriod(evidence) : chatPeriodForHour(hour);
+    const period = hour === undefined ? labeled?.period ?? inferPeriod(evidence) : chatPeriodForHour(hour);
     const text = [title, location && '地点 ' + location, address && original.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
     previews.push({ date, period, hour,

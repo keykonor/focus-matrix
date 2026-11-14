@@ -3,6 +3,28 @@ import { buildChatExtractionInput, previewChatEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  it('recovers an explicit single-line screenshot deadline when the model yields no entries', () => {
+    const [entry] = previewChatEvents('{"events":[]}', '【截图 1】\n初稿 ddI 11月16日晚十二点', '2026-11-14');
+    expect(entry).toMatchObject({ text: '初稿', date: '2026-11-17', hour: 0, minute: 0, deadline: true });
+  });
+
+  it('corrects a model that quotes the screenshot header and invents a midnight time', () => {
+    const source = '【截图 1】\n初稿 ddl 11 月 16 日晚十二点';
+    const output = JSON.stringify({events: [{kind: 'deadline', title: '初稿提交', date: '2026-11-17', time: '23:59', source}]});
+    expect(previewChatEvents(output, source, '2026-11-14')[0])
+      .toMatchObject({ text: '初稿提交', date: '2026-11-17', hour: 0, minute: 0, deadline: true });
+    expect(previewChatEvents('{"events":[]}', '初稿DDL 11月16日中午12点', '2026-11-14')[0])
+      .toMatchObject({ date: '2026-11-16', hour: 12 });
+  });
+
+  it('keeps the original date for the period-only deadline and leaves ambiguous dates for review', () => {
+    expect(previewChatEvents('{"events":[]}', '【截图 1】\n初稿DDL 11月16日晚', '2026-11-14')[0])
+      .toMatchObject({ date: '2026-11-16', period: 'evening', deadline: true });
+    expect(previewChatEvents('{"events":[]}', '【截图 1】\n初稿DDL 11月16日或11月17日晚', '2026-11-14')[0])
+      .toMatchObject({ date: undefined, period: 'evening', deadline: true });
+    expect(previewChatEvents('{"events":[]}', '【截图 1】\n没有可安排的内容', '2026-11-14')).toEqual([]);
+  });
+
   it('leaves invented dates and borrowed times unassigned', () => {
     const entries = previewChatEvents(JSON.stringify({ events: [
       { kind: 'event', title: '提交合同', date: '2026-11-20', time: '14:00', source: '记得提交合同' },

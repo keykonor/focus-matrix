@@ -729,17 +729,10 @@ try {
     assert.equal(await evaluate('window.interactionCheck.notifications.length'), 0);
     assert.equal((await data()).agenda.receipts.length, 1);
   });
-  await regression('OCR reads a small dark single-line deadline before calling the model', async () => {
+  await regression('OCR previews a small dark deadline even when the model yields no events or is unavailable', async () => {
     await reloadInteraction();
     await evaluate("document.querySelector('.import-button').click()");
     await wait("document.querySelector('#chat-source')");
-    const file = process.env.FOCUS_MATRIX_OCR_TEST_IMAGE;
-    if (file) {
-      const {root} = await send('DOM.getDocument');
-      const {nodeId} = await send('DOM.querySelector', {nodeId:root.nodeId, selector:'.chat-import-zone input[type=file]'});
-      await send('DOM.setFileInputFiles', {nodeId,files:[resolve(file)]});
-      await evaluate("sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[]}))");
-    } else {
     await evaluate(`(async () => {
       const canvas = document.createElement('canvas'); canvas.width = 294; canvas.height = 51;
       const ctx = canvas.getContext('2d'); ctx.fillStyle = '#2e2e2e'; ctx.fillRect(0,0,294,51);
@@ -750,16 +743,22 @@ try {
       input.files = transfer.files; input.dispatchEvent(new Event('change', {bubbles:true}));
       sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[]}));
     })()`);
-    }
     await wait("document.querySelector('.chat-import-zone .chat-primary')?.disabled === false");
     await evaluate("document.querySelector('.chat-import-zone .chat-primary').click()");
     await wait("window.interactionCheck.chatInputs.length > 0 || document.querySelector('.chat-status')?.dataset.busy === 'false'");
     const payload = await evaluate('window.interactionCheck.chatInputs[0]');
     assert.ok(payload, await evaluate("document.querySelector('.chat-status')?.textContent"));
     const ocr = JSON.parse(payload.input).source.replace(/\s+/g, '');
-    if (file) console.log('Sample OCR:', ocr);
     assert.match(ocr, /初稿/i);
     assert.match(ocr, /11月16日/);
+    await wait("document.querySelector('.chat-preview-fields input[type=date]')");
+    assert.equal(await evaluate("document.querySelector('.chat-preview-fields input[type=date]').value"), '2026-11-17', `OCR: ${ocr}`);
+    assert.equal(await evaluate("document.querySelector('.chat-clock-input').value"), '00:00');
+    assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
+    await evaluate("sessionStorage.removeItem('chat-check-model-output'); document.querySelector('.chat-import-zone .chat-primary').click()");
+    await wait("document.querySelector('.chat-status')?.textContent.includes('模型暂不可用')");
+    assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
+    assert.match(await evaluate("document.querySelector('.chat-source-evidence p').textContent"), /初稿/);
   });
   assert.deepEqual(errors, [], 'Browser exceptions or network failures');
   if (interactionFailures.length) throw new AggregateError(interactionFailures, 'Interaction preservation regressions failed');
