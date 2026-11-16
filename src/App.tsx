@@ -52,7 +52,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
-  const [cloudSection,setCloudSection] = useState<'share'|'phone'>('share');
   const [syncMarks,setSyncMarks] = useState<Record<string,EditMark>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
@@ -494,7 +493,7 @@ export default function App() {
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
     <TitleBar onSettings={() => setSettingsOpen(true)}
-      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} onHistory={() => void openHistory()} onCloud={() => {setCloudSection('share');setCloudOpen(true);}} cloudError={!!cloud.status.error} disabled={interactionLocked} />
+      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
     {settings.calendarOpen ? <CalendarPanel today={today} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
@@ -503,7 +502,7 @@ export default function App() {
     </main>}
     {settingsOpen && <SettingsModal settings={settings} onChange={onSettingsChange} onClose={() => setSettingsOpen(false)} onRecords={() => {setSettingsOpen(false); void openHistory();}} onCloud={() => {setSettingsOpen(false); setCloudOpen(true);}} onImport={() => {setSettingsOpen(false); openImport();}} />}
     {historyOpen && <RecordsModal records={completedTasks} onClose={() => setHistoryOpen(false)} onSaveVersion={saveVersion} onRestore={restoreVersion} />}
-    {cloudOpen && <CloudShareModal initialSection={cloudSection} status={cloud.status} busy={cloud.busy} onClose={() => setCloudOpen(false)} onSync={cloud.sync} onToggle={cloud.toggle} onEditing={cloud.editing} onRotate={cloud.rotate} />}
+    {cloudOpen && <CloudShareModal status={cloud.status} busy={cloud.busy} onClose={() => setCloudOpen(false)} onSync={cloud.sync} onToggle={cloud.toggle} onEditing={cloud.editing} onRotate={cloud.rotate} />}
     </div>
   </div>;
 }

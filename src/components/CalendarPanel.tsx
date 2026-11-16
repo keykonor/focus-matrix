@@ -59,6 +59,7 @@ export function CalendarPanel({
     Object.values(schedules?.[date]?.notes ?? {}).some(text => text.trim()) ||
     Object.values(schedules?.[date]?.attachments ?? {}).some(Boolean) || agendaForDate(agenda, date).length > 0;
   const hasPeriodRecords = hasMemo(memos[selectedDate]) || memoPeriods.some(period => schedule.attachments?.[period]);
+  const hasHourlyRecords = memoHours.some(hour => schedule.notes[hour]?.trim() || schedule.attachments?.[`hour-${hour}`]);
   const updateAttachments = (period: string, update: (current: string) => string) => onScheduleChange(selectedDate, current => {
     const attachments = { ...current.attachments };
     const next = update(attachments[period] ?? '');
@@ -137,6 +138,7 @@ export function CalendarPanel({
         </div>
       </section>}
       {onAgendaChange && <AgendaPanel key={selectedDate} date={selectedDate} mode={schedule.mode} agenda={agenda} tasks={tasks}
+        hasMemoRecords={hasPeriodRecords || hasHourlyRecords}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
       {schedule.mode === 'hourly' && schedule.hours.map(hour => <MemoField key={`${selectedDate}-hour-${hour}`}
         period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}

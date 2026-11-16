@@ -175,6 +175,8 @@ try {
   await send('Page.reload');
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).completedTasks.length === 5 && document.querySelectorAll('.task-item').length === 1");
   assert.equal((await data()).tasks[0].id, '关机前未完成');
+  await evaluate("document.querySelector('.settings-button').click()");
+  await wait("document.querySelector('.records-button')");
   await evaluate("document.querySelector('.records-button').click()");
   await wait("document.querySelector('.records-tabs button:nth-child(2)')");
   await evaluate("document.querySelector('.records-tabs button:nth-child(2)').click()");
@@ -226,7 +228,7 @@ try {
   await evaluate(`sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(updateSnapshot))});
     sessionStorage.setItem('update-check-guard', '2026-10-21'); sessionStorage.setItem('update-check-nonce', 'test-update-nonce');`);
   await send('Page.reload');
-  await wait("document.querySelector('.records-button')?.disabled === false && sessionStorage.getItem('update-check-verified') === '1'");
+  await wait("document.querySelector('.settings-button')?.disabled === false && sessionStorage.getItem('update-check-verified') === '1'");
   await delay(600);
   assert.deepEqual(await data(), updateSnapshot, 'Updating unexpectedly changed the saved full snapshot');
   await evaluate("window.dispatchEvent(new Event('focus'))");
@@ -251,7 +253,7 @@ try {
     sessionStorage.setItem('repository-clock-ticking', '1');
     sessionStorage.removeItem('update-check-guard'); sessionStorage.removeItem('update-check-nonce');`);
   await send('Page.reload');
-  await wait("document.querySelector('.records-button')?.disabled === false");
+  await wait("document.querySelector('.settings-button')?.disabled === false");
   assert.equal((await data()).tasks.length, 3);
   await evaluate(`window.midnightEvents = 0;
     window.addEventListener('focus', () => window.midnightEvents++);
@@ -330,7 +332,9 @@ try {
       await reloadInteraction(); await delay(1800);
       const delivery = { requestId: 'isolated-delivery', sentContent: { tasks: seed.tasks, dailyMemos: seed.dailyMemos }, conflicts: 0,
         snapshot: { revision: 1, updatedAt: Date.now(), marks: {}, content: { tasks: seed.tasks.map(task => task.id === '未完成' ? { ...task, text: '云端合成修改' } : task), dailyMemos: seed.dailyMemos } } };
-      await evaluate(`sessionStorage.setItem('cloud-check-delivery', ${JSON.stringify(JSON.stringify(delivery))}); window.interactionCheck.pause('commit_local_data'); document.querySelector('.cloud-button').click()`);
+      await evaluate(`sessionStorage.setItem('cloud-check-delivery', ${JSON.stringify(JSON.stringify(delivery))}); window.interactionCheck.pause('commit_local_data'); document.querySelector('.settings-button').click()`);
+      await wait("document.querySelector('.cloud-button')");
+      await evaluate("document.querySelector('.cloud-button').click()");
       await wait("Array.from(document.querySelectorAll('.cloud-buttons button')).some(button => button.textContent === '立即同步' && !button.disabled)");
       await evaluate("Array.from(document.querySelectorAll('.cloud-buttons button')).find(button => button.textContent === '立即同步').click()");
       await wait("window.interactionCheck.pending('commit_local_data') > 0");
@@ -440,7 +444,9 @@ try {
       await submitTask();
       await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks.some(task => task.text.includes('恢复前新内容'))");
       const before = await data();
-      await click('.records-button');
+      await click('.settings-button');
+      await wait("document.querySelector('.records-button')");
+      await evaluate("document.querySelector('.records-button').click()");
       await wait("document.querySelector('.history-version:not(:disabled)') && document.querySelector('.history-restore:not(:disabled)')");
       // Pick an actual saved version with the original task, rather than
       // asserting anything about the fake IPC/history implementation.
@@ -686,6 +692,8 @@ try {
     await evaluate("document.querySelector('.chat-preview-title input[type=text]').focus(); document.querySelector('.chat-preview-title input[type=text]').select()");
     await send('Input.insertText', { text: '带纸质材料' });
     await wait("document.querySelector('.chat-layout-conflict select')");
+    assert.equal(await evaluate("document.querySelector('.chat-layout-conflict select').value"), 'hourly');
+    assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
     await evaluate(`(() => {
       const select = document.querySelector('.chat-layout-conflict select');
       select.value = 'periods';
@@ -759,6 +767,22 @@ try {
     await wait("document.querySelector('.chat-status')?.textContent.includes('模型暂不可用')");
     assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
     assert.match(await evaluate("document.querySelector('.chat-source-evidence p').textContent"), /初稿/);
+  });
+  await regression('an existing memo suppresses the empty agenda and import suggestions only need confirmation', async () => {
+    await reloadInteraction([], { calendarOpen: true });
+    await wait("document.querySelector('.memo-text')?.value.includes('必须保留')");
+    assert.equal(await evaluate("document.querySelector('.agenda-empty') === null"), true);
+    await evaluate("document.querySelector('.import-button').click()");
+    await wait("document.querySelector('#chat-source')");
+    await evaluate("sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[{kind:'event', title:'小组讨论'}]}))");
+    await attemptInput('#chat-source', '小组讨论，地点图书馆');
+    await pressEnter();
+    await wait("document.querySelector('.chat-preview-fields input[type=date]')?.value === '2026-10-16'");
+    assert.equal(await evaluate("document.querySelector('.chat-preview-fields select').value"), 'afternoon');
+    assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
+    await evaluate("document.querySelector('.chat-preview-actions .chat-primary').click()");
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda?.events.length === 1");
+    assert.deepEqual((await data()).dailyMemos, seed.dailyMemos);
   });
   assert.deepEqual(errors, [], 'Browser exceptions or network failures');
   if (interactionFailures.length) throw new AggregateError(interactionFailures, 'Interaction preservation regressions failed');

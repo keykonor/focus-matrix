@@ -108,12 +108,12 @@ try {
   assert.equal(navigation.errorText, undefined);
   await wait("document.querySelector('.import-button')?.disabled === false");
   const actionLabels = () => evaluate("[...document.querySelectorAll('.title-actions button')].map(button => button.textContent.trim())");
-  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '历史与仓库', '同步与分享', '⚙']);
+  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '⚙']);
   assert.equal(await evaluate("document.querySelector('.title-bar .title-status') === null"), true);
 
   await click('.calendar-button');
   await wait("document.querySelector('.calendar-panel')");
-  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '历史与仓库', '同步与分享', '⚙']);
+  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '⚙']);
   await click('.import-button');
   await wait("document.querySelector('.chat-import')");
   await click('.chat-back');
@@ -125,7 +125,8 @@ try {
   await click('.chat-back');
   await wait("!document.querySelector('.chat-import')");
 
-  await click('.records-button');
+  await click('.settings-button');
+  await click('.settings-modal .records-button');
   await wait("document.querySelector('.history-modal .records-tabs button[aria-pressed=true]')?.textContent === '待办历史'");
   await click('.records-tabs button:nth-child(2)');
   await wait("document.querySelector('.completed-modal input[type=search]')");
@@ -133,7 +134,8 @@ try {
   await wait("document.querySelector('.history-modal .history-restore')");
   await key('Escape', 27);
   await wait("!document.querySelector('.history-modal')");
-  await click('.cloud-button');
+  await click('.settings-button');
+  await click('.settings-modal .cloud-button');
   await wait("document.querySelector('.cloud-description')?.textContent.includes('小时备忘录、日记、子任务、归档和附件')");
   await click('.cloud-tabs button:nth-child(2)');
   await wait("document.querySelector('.cloud-tabs button:nth-child(2)').getAttribute('aria-pressed') === 'true'");
@@ -161,6 +163,7 @@ try {
   for (const [width, height] of [[520, 360], [720, 480], [1200, 760]]) {
     await size(width, height);
     assert.ok(await fits('.title-bar'), `toolbar width ${width}`);
+    assert.ok(await evaluate(`document.querySelector('.title-bar').getBoundingClientRect().right - document.querySelector('.title-actions').getBoundingClientRect().right <= 13`));
     await shot(String(width));
   }
 

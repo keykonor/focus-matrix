@@ -3,18 +3,13 @@ interface Props {
   today: string;
   calendarOpen: boolean;
   onCalendar: () => void;
-  onHistory: () => void;
-  onCompleted?: () => void;
   onSave: () => void;
   saving?: boolean;
-  onCloud: () => void;
-  onPhone?: () => void;
   onImport?: () => void;
-  cloudError?: boolean;
   disabled?: boolean;
 }
 
-export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onHistory, onSave, saving, onCloud, onImport, cloudError, disabled }: Props) {
+export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, saving, onImport, disabled }: Props) {
   return <header className="title-bar">
     <div className="title-start">
       <button className="calendar-button" type="button" onClick={onCalendar} disabled={disabled}
@@ -33,8 +28,6 @@ export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onHistor
         aria-label="保存待办版本" title="保存待办，可在历史中恢复">
         <span>{saving ? '保存中…' : '保存'}</span>
       </button>
-      <button className="history-button records-button" type="button" disabled={disabled} onClick={onHistory}>历史与仓库</button>
-      <button className={`history-button cloud-button${cloudError ? ' cloud-pending' : ''}`} type="button" disabled={disabled} onClick={onCloud}>同步与分享</button>
       <button className="settings-button" type="button" disabled={disabled} onClick={onSettings} aria-label="打开设置" title="设置">⚙</button>
     </div>
   </header>;

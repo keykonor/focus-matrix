@@ -53,7 +53,7 @@ function sourceClockTimes(source: string): Set<string> {
     if (hour >= 0 && hour < 24 && minute >= 0 && minute < 60) times.add(chatTimeLabel(hour, minute));
   };
   for (const clause of source.normalize('NFKC').split(/[\n，,。！？；!?;]/)) {
-    const text = clause.replace(/[ \t]/g, '');
+    const text = clause.replace(/[ \t]/g, '').replace(/([日号])晚(?=[\d零一二两三四五六七八九十])/g, '$1晚上');
     for (const match of text.matchAll(/(?<!\d)(?:(上午|早上|凌晨|中午|下午|晚上|傍晚))?(\d{1,2}):(\d{2})(?!\d)/g)) {
       let hour = Number(match[2]);
       if (hour < 12 && /中午|下午|晚上|傍晚/.test(match[1] ?? '')) hour += 12;
@@ -128,16 +128,20 @@ function dateEvidence(source: string, reference?: string): string | undefined {
 
 function sourceClauses(source: string, reference?: string) {
   let base = reference;
+  let section = 0;
   return source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
-    if (/^【截图 \d+】$/.test(line.trim())) { base = reference; return []; }
+    if (/^【截图 \d+】$/.test(line.trim())) { base = reference; section++; return []; }
     const trimmed = line.trim();
     const header = trimmed.match(chatDateHeader) ?? trimmed.match(inlineChatTimestamp);
     if (header) {
       const key = [header[1], header[2].padStart(2, '0'), header[3].padStart(2, '0')].join('-');
       base = isDateKey(key) ? key : reference;
+      if (section && header[0] === trimmed && !trimmed.includes(':') && base === key) {
+        return [{ text: trimmed, base, section, times: new Set<string>() }];
+      }
     }
     return trimmed.slice(header?.[0].length ?? 0).split(/[。！？；!?;]|[,，](?=\s*(?:明[天早晚]|今[天早晚]|后天|周[一二三四五六日天]|下周|\d{1,2}月))/)
-      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, times: sourceClockTimes(text) }));
+      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, times: sourceClockTimes(text) }));
   });
 }
 
@@ -146,6 +150,19 @@ function inferPeriod(source: string) {
     .map(([label]) => /凌晨|早上|上午|今早|明早/.test(label) ? 'morning' as const :
       /中午|下午/.test(label) ? 'afternoon' as const : 'evening' as const));
   return periods.size === 1 ? [...periods][0] : undefined;
+}
+
+function uniqueValue<T>(values: (T | undefined)[]): T | undefined {
+  const found = new Set(values.filter((value): value is T => value !== undefined));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+function writtenClockRange(text: string) {
+  const range = text.match(/(?<!\d)(\d{1,2}:[0-5]\d)\s*(?:[-–—~～到至])\s*(\d{1,2}:[0-5]\d)(?!\d)/);
+  if (!range) return;
+  const start = clock(range[1].padStart(5, '0'));
+  const end = clock(range[2].padStart(5, '0'));
+  if (start && end && start < end) return { start, end };
 }
 
 function labeledDeadline(evidence: string, reference?: string): ChatPreview | undefined {
@@ -210,29 +227,40 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const quoteText = compact(quote);
     const quoteMatchesTitle = byTitle.length === 0 || byTitle.some(clause =>
       compact(clause.text).includes(quoteText) || quoteText.includes(compact(clause.text)));
-    const quoted = quoteText && quoteMatchesTitle && original.includes(quoteText) ? quote : undefined;
+    const oldQuote = quoteText && quoteMatchesTitle && original.includes(quoteText) ? quote : undefined;
+    const quoted = oldQuote?.replace(/^【截图 \d+】\s*/, '');
     const byTime = proposedTime ? clauses.filter(clause => clause.times.has(proposedTime)) : [];
     const matching = byTitle.length ? byTitle : quote ? [] : byTime;
     const bound = matching.length === 1 ? matching[0] : events.length === 1 && clauses.length === 1 ? clauses[0] : undefined;
     const quotedClauses = quoted ? clauses.filter(clause =>
       compact(quoted).includes(compact(clause.text)) || compact(clause.text).includes(compact(quoted))) : [];
     const quotedBases = new Set(quotedClauses.map(clause => clause.base));
-    // Prefer the actual content line when a model quotes the enclosing screenshot header as well.
-    const evidence = bound?.text && quoted && /^【截图 \d+】/.test(quoted) ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : '');
-    const base = quoted ? quotedBases.size === 1 ? [...quotedBases][0] : undefined : bound?.base;
+    const evidence = oldQuote !== quoted && bound?.text ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : '');
+    const base = quoted && quotedBases.size === 1 ? [...quotedBases][0] : bound?.base;
+    // A screenshot often puts the title, date and time in separate rows.
+    // Only borrow metadata across rows for a single extracted event in one section.
+    const nearby = events.length === 1 && new Set(clauses.map(clause => clause.section)).size === 1 ? clauses : [];
+    const nearbyDates = new Set(nearby.map(clause => dateEvidence(clause.text, clause.base)).filter(Boolean));
+    const nearbyDate = nearbyDates.size === 1 ? [...nearbyDates][0] : undefined;
+    const nearbyTimes = new Set(nearbyDates.size < 2 ? nearby.flatMap(clause => [...clause.times]) : []);
+    const nearbyRanges = nearbyDates.size < 2 ? nearby.map(clause => writtenClockRange(clause.text)).filter(Boolean) : [];
+    const range = writtenClockRange(evidence) ?? (nearbyRanges.length === 1 ? nearbyRanges[0] : undefined);
     const labeled = deadline ? labeledDeadline(evidence, base) : undefined;
     const evidenceTimes = sourceClockTimes(evidence);
     const time = durationDeadline?.time ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
-      (proposedTime && evidenceTimes.has(proposedTime) ? proposedTime : undefined);
-    const date = durationDeadline?.date ?? (labeled ? labeled.date : dateEvidence(evidence, base));
-    const proposedEnd = clock(event.end);
-    const endTime = time && !deadline && proposedEnd && proposedEnd > time && evidenceTimes.has(proposedEnd) ? proposedEnd : undefined;
+      (proposedTime ? (evidenceTimes.has(proposedTime) || nearbyTimes.has(proposedTime) ? proposedTime : undefined)
+        : range?.start ?? uniqueValue([...evidenceTimes]) ?? uniqueValue([...nearbyTimes]));
+    const date = durationDeadline?.date ?? (labeled ? labeled.date : dateEvidence(evidence, base) ?? nearbyDate);
+    const proposedEnd = clock(event.end) ?? (range?.start === time ? range?.end : undefined);
+    const endTime = time && !deadline && proposedEnd && proposedEnd > time &&
+      (evidenceTimes.has(proposedEnd) || nearbyTimes.has(proposedEnd)) ? proposedEnd : undefined;
     const hour = time === undefined ? undefined : Number(time.slice(0, 2));
-    const period = hour === undefined ? labeled?.period ?? inferPeriod(evidence) : chatPeriodForHour(hour);
+    const period = hour === undefined ? labeled?.period ?? inferPeriod(evidence) ?? uniqueValue(nearby.map(clause => inferPeriod(clause.text))) : chatPeriodForHour(hour);
     const text = [title, location && '地点 ' + location, address && original.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
     previews.push({ date, period, hour,
-      minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text, sourceText: evidence || undefined });
+      minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text,
+      sourceText: (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence) || undefined });
   }
   return previews;
 }

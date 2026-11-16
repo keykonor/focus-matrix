@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 // Accept the writer key only on hidden stdin. Never log it or store it as plaintext.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -28,7 +29,7 @@ const confirm=async status=>{
  assert.ok(!('settings' in data.content)&&!('history' in data.content),'Unexpected private settings in cloud');
 };
 try{
- for(let attempt=0;attempt<80;attempt++){if(await evaluate("Boolean(window.__TAURI_INTERNALS__?.invoke && document.querySelector('.cloud-button')?.disabled===false)"))break;if(attempt===79)throw Error('Installed app did not finish loading');await delay(100);}
+ for(let attempt=0;attempt<80;attempt++){if(await evaluate("Boolean(window.__TAURI_INTERNALS__?.invoke && document.querySelector('.settings-button')?.disabled===false)"))break;if(attempt===79)throw Error('Installed app did not finish loading');await delay(100);}
  if(key)await invoke('configure_cloud',{writerKey:key});
  if(key)await invoke('set_cloud_sharing',{enabled:true});
  await evaluate("window.dispatchEvent(new Event('focus-matrix:content-saved'))");
@@ -42,6 +43,6 @@ try{
   status=await invoke('set_cloud_sharing',{enabled:true});await confirm(status);
  }
  await evaluate("window.dispatchEvent(new Event('focus-matrix:content-saved'))");await delay(1800);
- await evaluate("document.querySelector('.cloud-button').click()");await delay(250);
+ await openSettingsSection(evaluate, 'cloud');await delay(250);
  console.log(JSON.stringify({verified:true,taskCount:(await content()).tasks.length,shareUrl:status.shareUrl,lastSyncedAt:status.lastSyncedAt}));
 }finally{socket.close();await delay(100);}

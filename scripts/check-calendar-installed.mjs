@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -65,7 +66,7 @@ try {
   }
   await delay(700);
   if (process.argv.includes('--history')) {
-    await evaluate("document.querySelector('.records-button').click()");
+    await openSettingsSection(evaluate, 'records');
     await waitFor("document.querySelector('.history-version')");
     await evaluate("document.querySelector('.history-save').click()");
     await waitFor("document.querySelector('.history-message')?.textContent.includes('新版本')");

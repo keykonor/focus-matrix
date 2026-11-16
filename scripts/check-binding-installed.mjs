@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import {readFile,readdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -15,15 +16,15 @@ const wait=async expression=>{for(let i=0;i<200;i++){if(await evaluate(`Boolean(
 const dataDirectory=join(process.env.APPDATA,'com.focusmatrix.desktop');
 try{
  await send('Runtime.enable');
- await wait('document.querySelector(".cloud-button") && !document.querySelector(".cloud-button").disabled');
+ await wait('document.querySelector(".settings-button") && !document.querySelector(".settings-button").disabled');
  await evaluate('document.querySelector(".modal-header button")?.click()');await wait('!document.querySelector(".modal-backdrop")');
  for(const [width,height] of [[1200,760],[720,480],[520,360]]){
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
-  await evaluate('document.querySelector(".cloud-button").click()');await wait('document.querySelector("#cloud-link")');
+  await openSettingsSection(evaluate, 'cloud');await wait('document.querySelector("#cloud-link")');
   assert.ok(await evaluate('document.querySelector("#cloud-link").value.startsWith("https://")'));
   assert.equal(await evaluate('document.querySelector(".cloud-tabs button").getAttribute("aria-pressed")'),'true');
   await evaluate('document.querySelector(".modal-header button").click()');await wait('!document.querySelector(".modal-backdrop")');
-  await evaluate('document.querySelector(".cloud-button").click()');
+  await openSettingsSection(evaluate, 'cloud');
   await wait(`document.querySelector('.cloud-tabs button:nth-child(2)')`);
   await evaluate(`document.querySelector('.cloud-tabs button:nth-child(2)').click()`);
   await wait('document.querySelector(".phone-connection")');

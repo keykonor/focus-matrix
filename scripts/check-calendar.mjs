@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -196,7 +197,7 @@ try {
   await evaluate("document.querySelector('.save-version-button').click()");
   await waitFor(`JSON.parse(sessionStorage.getItem('content-check-history')).filter(v => v.reason === 'manual').length === ${manualCount + 1}`, 'repeated explicit save keeps a separate version');
   const openHistory = async () => {
-    await evaluate("document.querySelector('.records-button').click()");
+    await openSettingsSection(evaluate, 'records');
     await waitFor("document.querySelector('.history-version')", 'history list');
     await waitFor("document.querySelector('.history-task-counts')", 'history preview');
   };

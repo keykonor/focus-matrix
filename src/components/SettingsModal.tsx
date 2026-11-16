@@ -49,9 +49,9 @@ export function SettingsModal({ settings, onChange, onClose, onRecords, onCloud,
         <label className="setting-row"><span><strong>界面透明度</strong><small>Windows 桌面透出程度</small></span><span className="range-control"><input type="range" min="80" max="100" step="1" value={settings.opacity} onChange={(e) => update('opacity', Number(e.target.value))} /><output>{settings.opacity}%</output></span></label>
         <h3 className="settings-group-title">数据与记录</h3>
         <label className="setting-row"><span><strong>显示已完成任务</strong><small>隐藏后任务仍保留在本地</small></span><input type="checkbox" checked={settings.showCompleted} onChange={(e) => update('showCompleted', e.target.checked)} /></label>
-        {onRecords && <div className="setting-row"><span><strong>历史与仓库</strong><small>查看待办版本与跨日归档</small></span><button type="button" className="reset-button" onClick={onRecords}>打开</button></div>}
+        {onRecords && <div className="setting-row"><span><strong>历史与仓库</strong><small>查看待办版本与跨日归档</small></span><button type="button" className="reset-button records-button" aria-label="打开历史与仓库" onClick={onRecords}>打开</button></div>}
         {onCloud && <><h3 className="settings-group-title">同步与分享</h3>
-          <div className="setting-row"><span><strong>云端连接</strong><small>管理分享链接和手机绑定</small></span><button type="button" className="reset-button" onClick={onCloud}>打开</button></div></>}
+          <div className="setting-row"><span><strong>云端连接</strong><small>管理分享链接和手机绑定</small></span><button type="button" className="reset-button cloud-button" aria-label="打开同步与分享" onClick={onCloud}>打开</button></div></>}
         {onImport && <><h3 className="settings-group-title">智能识别与提醒</h3>
           <div className="setting-row"><span><strong>导入信息</strong><small>识别待办并预览导入内容</small></span><button type="button" className="reset-button" onClick={onImport}>打开</button></div>
           <div className="setting-row"><span><strong>日程提醒</strong><small>在日程编辑中设置。程序运行或驻留托盘时可发送提醒，显示受 Windows 通知设置影响。</small></span></div></>}

@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {writeFile,readFile} from 'node:fs/promises';
@@ -24,7 +25,7 @@ try{
  await evaluate(`document.querySelector('[data-task-id="${fixture.taskId}"] .edit-annotation').open=true`);assert.ok(await evaluate("Boolean(document.querySelector('mark'))"));assert.ok(await fits());await writeFile('outputs/mobile-matrix.png',Buffer.from((await send('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
  await evaluate("[...document.querySelectorAll('nav button')].find(el=>el.textContent==='日期').click()");await wait("document.querySelectorAll('.mobile-calendar textarea').length===3");await type('.mobile-calendar textarea','手机新增当日备忘录\n第二行内容');await delay(1200);assert.ok(await fits());await writeFile('outputs/mobile-calendar.png',Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
  await evaluate("[...document.querySelectorAll('nav button')].find(el=>el.textContent==='版本').click()");await wait("document.querySelector('.version-row')");assert.ok(await fits());await evaluate("document.querySelector('[aria-label=\"关闭记录\"]').click()");
- await send('Page.navigate',{url:'http://127.0.0.1:1420/calendar-preview.html'});await wait("document.querySelector('.cloud-button')?.disabled===false");await evaluate("document.querySelector('.cloud-button').click()");await wait("document.querySelector('.cloud-modal')");
+ await send('Page.navigate',{url:'http://127.0.0.1:1420/calendar-preview.html'});await wait("document.querySelector('.settings-button')?.disabled===false");await openSettingsSection(evaluate, 'cloud');await wait("document.querySelector('.cloud-modal')");
  for(const [width,height] of [[520,360],[720,480],[1200,760]]){await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(150);assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));}
  await writeFile('outputs/mobile-desktop-settings.png',Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
  await evaluate("document.querySelector('[aria-label=\"关闭云端分享设置\"]').click()");

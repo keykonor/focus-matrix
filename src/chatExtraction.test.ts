@@ -3,6 +3,18 @@ import { buildChatExtractionInput, previewChatEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  it('fills missing date and time from separate rows of a schedule screenshot', () => {
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '小组讨论', source: '小组讨论' }] });
+    const [entry] = previewChatEvents(output, '【截图 1】\n小组讨论\n2026年11月18日\n时间：14:30–16:00\n地点：图书馆', '2026-11-16');
+    expect(entry).toMatchObject({ date: '2026-11-18', hour: 14, minute: 30, endTime: '16:00' });
+    expect(entry.sourceText).toContain('14:30');
+  });
+
+  it('can derive a broad period without assigning an invented hour', () => {
+    const [entry] = previewChatEvents('{"events":[{"kind":"event","title":"讨论"}]}',
+      '【截图 1】\n讨论\n11月18日\n下午', '2026-11-16');
+    expect(entry).toMatchObject({ date: '2026-11-18', period: 'afternoon', hour: undefined });
+  });
   it('recovers an explicit single-line screenshot deadline when the model yields no entries', () => {
     const [entry] = previewChatEvents('{"events":[]}', '【截图 1】\n初稿 ddI 11月16日晚十二点', '2026-11-14');
     expect(entry).toMatchObject({ text: '初稿', date: '2026-11-17', hour: 0, minute: 0, deadline: true });

@@ -18,7 +18,7 @@ interface Props {
 }
 
 type NativeDrop = { id?: string; text?: string };
-type PreviewRow = ChatPreview & { id: number; timeMode: ChatLayout; clockInput?: string; selected: boolean };
+type PreviewRow = ChatPreview & { id: number; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
 const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const layoutLabels: Record<ChatLayout, string> = { periods: '早上／下午／晚上', hourly: '24 小时' };
@@ -146,6 +146,8 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
       if (!current()) return;
       const entries = previewChatEvents(output, source, reference);
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
+        date: entry.date ?? reference, period: entry.period ?? 'afternoon',
+        suggestedDate: !entry.date, suggestedPeriod: !entry.period,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
       setMessage(entries.length ? (localFallback ? '模型暂不可用，已从原文提取 ' : '已提取 ') + entries.length + ' 条事项，等待确认。' : '没有找到可安排的事项。请核对「本批提取原文」。');
@@ -220,7 +222,7 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
     }
   }
   const plans = planChatLayouts(ready, schedules, memos);
-  const unresolved = Object.entries(plans).some(([date, plan]) => plan.conflict && !layoutChoices[date]);
+  const defaultLayout = (plan: (typeof plans)[string]) => plan.existing ?? plan.suggested;
   const patch = (id: number, changes: Partial<Omit<PreviewRow, 'id'>>) => setPreview(current =>
     current.map(entry => entry.id === id ? { ...entry, ...changes } : entry));
 
@@ -311,10 +313,12 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
               onChange={event => patch(entry.id, { text: event.target.value })} />
           </div>
           {duplicate.has(entry.id) && <p className="chat-help">重复事项，导入时跳过。</p>}
-          {!entry.date && <p className="chat-help">日期待确认</p>}
+          {(entry.suggestedDate || entry.suggestedPeriod) && <p className="chat-help">
+            {entry.suggestedDate ? '日期暂用参考日期。' : ''}{entry.suggestedPeriod ? '时段暂放下午。' : ''}
+          </p>}
           <div className="chat-preview-fields">
             <label>日期 <input type="date" value={entry.date ?? ''} onChange={event =>
-              patch(entry.id, { date: event.target.value || undefined })} /></label>
+              patch(entry.id, { date: event.target.value || undefined, suggestedDate: false })} /></label>
             <div className="chat-time-modes" role="group" aria-label="时段模式">
               <button type="button" className="chat-button" aria-pressed={timeMode === 'periods'}
                 onClick={() => patch(entry.id, { timeMode: 'periods' })}>{layoutLabels.periods}</button>
@@ -322,7 +326,7 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
                 onClick={() => patch(entry.id, { timeMode: 'hourly' })}>{layoutLabels.hourly}</button>
             </div>
             {timeMode === 'periods' ? <label>时段 <select value={entry.period ?? ''} onChange={event => {
-              patch(entry.id, { period: memoPeriods.find(value => value === event.target.value) });
+              patch(entry.id, { period: memoPeriods.find(value => value === event.target.value), suggestedPeriod: false });
             }}>
               <option value="">选择时段</option>
               {memoPeriods.map(period => <option key={period} value={period}>{periodLabels[period]}</option>)}
@@ -334,7 +338,7 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
                   const match = /^(\d|[01]\d|2[0-3]):([0-5]\d)$/.exec(clockInput);
                   const hour = match ? Number(match[1]) : undefined;
                   patch(entry.id, { clockInput, hour, minute: match ? Number(match[2]) : undefined,
-                    period: hour === undefined ? entry.period : chatPeriodForHour(hour) });
+                    period: hour === undefined ? entry.period : chatPeriodForHour(hour), suggestedPeriod: hour === undefined && entry.suggestedPeriod });
                 }}
                 onBlur={() => {
                   if (entry.hour !== undefined && entry.minute !== undefined) {
@@ -354,7 +358,7 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
           </details>}
           {entry.selected && !duplicate.has(entry.id) && plan?.conflict ? <div className="chat-layout-conflict">
             <span>时间段布局冲突{plan.existing ? '，当天已有 ' + layoutLabels[plan.existing] + ' 布局' : '，同一天包含时段和具体时间'}</span>
-            <label>当天布局 <select value={layoutChoices[key] ?? ''} onChange={event => {
+            <label>当天布局 <select value={layoutChoices[key] ?? defaultLayout(plan)} onChange={event => {
               const mode = event.target.value;
               setLayoutChoices(current => {
                 const next = { ...current };
@@ -363,7 +367,6 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
                 return next;
               });
             }}>
-              <option value="">选择当天布局</option>
               <option value="periods">{layoutLabels.periods}</option>
               <option value="hourly">{layoutLabels.hourly}</option>
             </select></label>
@@ -386,9 +389,9 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
             setMessage(error instanceof Error ? error.message : '撤销保存失败，请重试。');
           } finally { setBusy(false); }
         }}>撤销本批</button>}
-        {preview.length > 0 && <button type="button" className="chat-button chat-primary" disabled={busy || unresolved || incomplete > 0 || ready.length === 0} onClick={async () => {
+        {preview.length > 0 && <button type="button" className="chat-button chat-primary" disabled={busy || incomplete > 0 || ready.length === 0} onClick={async () => {
           const modes = Object.fromEntries(Object.entries(plans).map(([date, plan]) =>
-            [date, plan.conflict ? layoutChoices[date] : plan.suggested]));
+            [date, layoutChoices[date] ?? defaultLayout(plan)]));
           setBusy(true);
           try {
             const count = await onImport(ready, modes);

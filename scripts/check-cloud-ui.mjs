@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -13,8 +14,8 @@ try{
  let page;for(let i=0;i<60;i++){try{page=(await(await fetch('http://127.0.0.1:9240/json/list')).json())[0];}catch{}if(page)break;await delay(100);}assert.ok(page);
  socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise(r=>socket.addEventListener('open',r,{once:true}));socket.addEventListener('message',({data})=>{const msg=JSON.parse(data),p=pending.get(msg.id);if(p){pending.delete(msg.id);msg.error?p.reject(Error(msg.error.message)):p.resolve(msg.result);}if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.text);});
  await send('Runtime.enable');await mkdir('outputs',{recursive:true});
- await send('Page.navigate',{url:'http://127.0.0.1:1420/calendar-preview.html'});await waitFor("document.querySelector('.cloud-button')?.disabled===false");
- await evaluate("document.querySelector('.cloud-button').click()");await waitFor("document.querySelector('.cloud-modal')");
+ await send('Page.navigate',{url:'http://127.0.0.1:1420/calendar-preview.html'});await waitFor("document.querySelector('.settings-button')?.disabled===false");
+ await openSettingsSection(evaluate, 'cloud');await waitFor("document.querySelector('.cloud-modal')");
  for(const [width,height] of [[720,480],[520,360],[1200,760]]){await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});await delay(150);assert.ok(await fits(),`桌面布局 ${width}×${height}`);}
  await writeFile('outputs/cloud-desktop.png',Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
  await evaluate("document.querySelector('[aria-label=\"分享我的计划\"]').click()");await waitFor("document.querySelector('#cloud-link')");

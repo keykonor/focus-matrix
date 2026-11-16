@@ -1,3 +1,4 @@
+import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -46,7 +47,7 @@ const wait = async expression => {
 };
 try {
   await send('Runtime.enable');
-  await wait("document.querySelector('.records-button')?.disabled === false");
+  await wait("document.querySelector('.settings-button')?.disabled === false");
   await delay(1000);
   assert.equal(await evaluate("Boolean(document.querySelector('.save-error'))"), false);
   const current = JSON.parse(await readFile(join(directory, 'focus-matrix.json'), 'utf8'));
@@ -78,7 +79,7 @@ try {
   }
   assert.deepEqual(JSON.parse(await readFile(join(directory, '.window-state.json'), 'utf8')),
     JSON.parse(await readFile(join(backup, '.window-state.json'), 'utf8')), 'Window state changed');
-  await evaluate("document.querySelector('.records-button').click()");
+  await openSettingsSection(evaluate, 'records');
   await wait("document.querySelector('.records-tabs button:nth-child(2)')");
   await evaluate("document.querySelector('.records-tabs button:nth-child(2)').click()");
   await wait("document.querySelector('.completed-modal')");

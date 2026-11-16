@@ -15,6 +15,7 @@ interface Props {
   mode: 'periods' | 'hourly';
   agenda: AgendaData;
   tasks: Task[];
+  hasMemoRecords: boolean;
   onChange: (next: AgendaData) => void;
   onCreateTask?: (eventId: string) => void;
 }
@@ -33,7 +34,7 @@ function AgendaText({ text, onLinkError }: { text: string; onLinkError: () => vo
   })}</>;
 }
 
-export function AgendaPanel({ date, mode, agenda, tasks, onChange, onCreateTask }: Props) {
+export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChange, onCreateTask }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
@@ -144,7 +145,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, onChange, onCreateTask 
         <button type="submit" className="agenda-save" disabled={!draft.text.trim() || Boolean(draft.startTime && draft.endTime === draft.startTime)}>保存日程</button>
       </div>
     </form>}
-    {!occurrences.length && !draft && <p className="agenda-empty">当天暂无日程</p>}
+    {!occurrences.length && !draft && !hasMemoRecords && <p className="agenda-empty">当天暂无日程</p>}
     {groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
       <h4>{group.label}</h4><ul>{group.events.map(renderOccurrence)}</ul>
     </section>)}
