@@ -100,7 +100,9 @@ function offsetDate(base: Date, days: number) {
 function dateEvidence(source: string, reference?: string): string | undefined {
   const text = compact(source);
   const base = reference ? dateFromKey(reference) : undefined;
-  const explicit = [...text.matchAll(/(?<![\d:])(?:(\d{4})[年./-])?(\d{1,2})(?:月|[./-])(\d{1,2})(?:[日号]|(?=$|[^\d.:]))/g)];
+  const explicit = [...text.matchAll(/(?<!\d)(?:(\d{4})[年./-])?(\d{1,2})(?:月|[./-])(\d{1,2})(?:[日号]|(?=$|[^\d.:]))/g)]
+    // “日期:11月17日” is a date. The minute field in “15:15-17” is not.
+    .filter(match => !/\d:$/.test(text.slice(Math.max(0, match.index - 2), match.index)));
   const days = [...text.matchAll(/(?<![\d星])(?<!星期)(\d{1,2})[日号]/g)]
     .filter(match => !explicit.some(date => match.index >= date.index && match.index < date.index + date[0].length));
   const tokens = [...text.matchAll(/大前天|大后天|前天|昨天|昨晚|今天|今早|今晚|明天|明早|明晚|后天|(上上|上|本|这|下下|下)?(?:周|星期)([一二三四五六日天])/g)];
@@ -163,6 +165,85 @@ function writtenClockRange(text: string) {
   const start = clock(range[1].padStart(5, '0'));
   const end = clock(range[2].padStart(5, '0'));
   if (start && end && start < end) return { start, end };
+}
+
+// Read explicitly labeled agenda lines as siblings. A notice date applies
+// to its agenda, while each line supplies its own clock and venue.
+function bindNoticeSchedule(source: string, reference: string | undefined, previews: ChatPreview[], events: Record<string, unknown>[]) {
+  const notes = source.normalize('NFKC').split(/\r?\n\s*\r?\n|^\s*【截图 \d+】\s*$/m).map(block => {
+    const lines = block.split(/\r?\n|[；;]/).map(line => line.trim().replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
+    const dates = lines.filter(line => /^(?:活动日期|会议日期|日期|活动时间|会议时间|时间)\s*:/.test(line) ||
+      /^(?:\d{4}[年./-])?\d{1,2}[月./-]\d{1,2}(?:日|号)?(?:\s*\([^)]+\))?$/.test(line));
+    const date = uniqueValue(dates.map(line => dateEvidence(line, reference)));
+    const mainTimes = lines.filter(line => /^(?:会议时间|活动时间|时间)\s*:/.test(line) && sourceClockTimes(line).size);
+    if (!date || mainTimes.length !== 1) return;
+    const timeLine = mainTimes[0];
+    const range = writtenClockRange(timeLine);
+    const start = range?.start ?? uniqueValue([...sourceClockTimes(timeLine)]);
+    if (!start) return;
+    const sessions = lines.flatMap(line => {
+      const label = line.match(/^(晚宴|晚餐|午宴|午餐|茶歇|签到|合影|分组讨论|自由交流|闭幕)(?:时间)?\s*[:：]?\s*(?=(?:(?:\d{4}[年./-])?\d{1,2}[月./-]\d{1,2}|\d{1,2}[日号]|次日|翌日|明天|后天|早上|上午|下午|晚上|傍晚|\d{1,2}\s*:))/)?.[1];
+      const span = writtenClockRange(line);
+      const time = span?.start ?? uniqueValue([...sourceClockTimes(line)]);
+      if (!label || !time) return [];
+      const venue = line.match(/(?:[,，\s])(?:地点|会场|场地)\s*:\s*([^,，。；;]+)/)?.[1].trim();
+      const sessionDate = dateEvidence(line, reference) ?? (/(?:次日|翌日)/.test(line) ? offsetDate(dateFromKey(date), 1) : date);
+      return [{ label, line, time, end: span?.end, venue, date: sessionDate }];
+    });
+    if (!sessions.length) return;
+    return { date, lines, timeLine, start, end: range?.end, sessions };
+  }).filter(note => note !== undefined);
+
+  const recovered: ChatPreview[] = [];
+  const consumed = new Set<number>();
+  for (const note of notes) {
+    const heading = note.lines.slice(0, note.lines.indexOf(note.timeLine));
+    const main = uniqueValue(events.map((event, index) => {
+      if (event.kind !== 'event' || consumed.has(index)) return;
+      const title = compact(field(event.title, 150));
+      const start = clock(event.time);
+      const matchesHeading = title && heading.some(line => compact(line).includes(title));
+      const matchesSession = note.sessions.some(session => title.includes(session.label));
+      return !matchesSession && (matchesHeading || (notes.length === 1 && start === note.start)) ? index : undefined;
+    }));
+    if (main !== undefined) {
+      consumed.add(main);
+      const hour = Number(note.start.slice(0, 2));
+      previews[main] = { ...previews[main], date: note.date, hour, minute: Number(note.start.slice(3)),
+        period: chatPeriodForHour(hour), endTime: note.end, sourceText: note.lines.filter(line => line === note.timeLine ||
+          dateEvidence(line, reference) === note.date || compact(line).includes(compact(field(events[main].title, 150)))).join('\n') };
+    }
+    for (const session of note.sessions) {
+      const hour = Number(session.time.slice(0, 2));
+      const item: ChatPreview = { date: session.date, hour, minute: Number(session.time.slice(3)), period: chatPeriodForHour(hour),
+        endTime: session.end, text: session.venue ? `${session.label} · 地点 ${session.venue}` : session.label, deadline: false,
+        sourceText: note.lines.filter(line => line === session.line || (dateEvidence(line, reference) === note.date && !sourceClockTimes(line).size)).join('\n') };
+      const matches = events.flatMap((event, index) => {
+        if (consumed.has(index)) return [];
+        const title = field(event.title, 150);
+        if (!title.includes(session.label)) return [];
+        const registration = /报名|接龙|登记|回复|确认/.test(title);
+        const preview = previews[index];
+        if (registration) {
+          const untimedRsvp = note.lines.some((line, lineIndex) => /报名|接龙|登记|回复/.test(line) &&
+            (line.includes(session.label) || note.lines[lineIndex - 1]?.includes(session.label)) &&
+            !dateEvidence(line, reference) && !sourceClockTimes(line).size);
+          return notes.length === 1 && untimedRsvp && !preview.date && preview.hour === undefined ? [index] : [];
+        }
+        if (event.kind !== 'event' || (preview.date && preview.date !== session.date)) return [];
+        const eventTime = clock(event.time);
+        if (preview.hour !== undefined && eventTime && eventTime !== session.time) return [];
+        return notes.length === 1 || eventTime === session.time ? [index] : [];
+      });
+      if (matches.length === 1) {
+        consumed.add(matches[0]);
+        previews[matches[0]] = item;
+      } else {
+        recovered.push(item);
+      }
+    }
+  }
+  return [...previews, ...recovered].slice(0, 24);
 }
 
 function labeledDeadline(evidence: string, reference?: string): ChatPreview | undefined {
@@ -262,5 +343,5 @@ export function previewChatEvents(output: string, source: string, reference?: st
       minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text,
       sourceText: (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence) || undefined });
   }
-  return previews;
+  return bindNoticeSchedule(source, reference, previews, events);
 }

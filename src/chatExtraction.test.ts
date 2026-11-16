@@ -3,6 +3,42 @@ import { buildChatExtractionInput, previewChatEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  const election = '第二届晋江商会换届选举\n日期：11月17日\n地点：华北陶瓷城\n⏰时间：15:15—17:30\n🍽晚宴：18:00，地点：日日鲜酒楼\n欢迎大家拨冗出席！如需参加晚宴，请下方接龙报名。';
+  const electionEvent = { kind: 'event', title: '第二届晋江商会换届选举', time: '15:15', end: '17:30', location: '华北陶瓷城' };
+
+  it('binds the dinner to its own time and venue on the date of the election notice', () => {
+    const output = JSON.stringify({ events: [electionEvent, {kind: 'event', title: '晚宴报名接龙', date: '2026-11-16',
+      location: '华北陶瓷城', source: '如需参加晚宴，请下方接龙报名'}] });
+    const entries = previewChatEvents(output, election, '2026-10-16');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ date: '2026-11-17', hour: 15, minute: 15, endTime: '17:30' });
+    expect(entries[1]).toMatchObject({ date: '2026-11-17', hour: 18, minute: 0, period: 'evening',
+      text: '晚宴 · 地点 日日鲜酒楼', deadline: false });
+    expect(entries[1].sourceText).toContain('晚宴:18:00');
+  });
+
+  it('recovers an omitted dinner while retaining an explicitly timed RSVP deadline', () => {
+    const rsvp = { kind: 'deadline', title: '晚宴报名接龙', time: '12:00', source: '11月16日12:00前晚宴报名接龙' };
+    const entries = previewChatEvents(JSON.stringify({ events: [electionEvent, rsvp] }),
+      election + '\n11月16日12:00前晚宴报名接龙。', '2026-11-16');
+    expect(entries).toHaveLength(3);
+    expect(entries.find(entry => entry.deadline)).toMatchObject({date: '2026-11-16', hour: 12});
+    expect(entries.find(entry => entry.text.startsWith('晚宴 ·'))).toMatchObject({date: '2026-11-17', hour: 18});
+  });
+
+  it('does not borrow a shared date across separate notices', () => {
+    const text = '【截图 1】\n' + election.split('\n').slice(0, 4).join('\n') + '\n【截图 2】\n晚宴：18:00，地点：日日鲜酒楼';
+    const [entry] = previewChatEvents(JSON.stringify({events: [electionEvent]}), text, '2026-11-16');
+    expect(entry?.date).toBeUndefined();
+  });
+
+  it('uses an explicit next-day marker and keeps each named session independent', () => {
+    const text = election.replace('晚宴：18:00，地点：日日鲜酒楼', '晚宴：次日18:00 地点：日日鲜酒楼；签到：14:45');
+    const entries = previewChatEvents(JSON.stringify({events: [electionEvent]}), text, '2026-11-16');
+    expect(entries.find(entry => entry.text.startsWith('晚宴'))).toMatchObject({date: '2026-11-18', hour: 18,
+      text: '晚宴 · 地点 日日鲜酒楼'});
+    expect(entries.find(entry => entry.text === '签到')).toMatchObject({date: '2026-11-17', hour: 14, minute: 45});
+  });
   it('fills missing date and time from separate rows of a schedule screenshot', () => {
     const output = JSON.stringify({ events: [{ kind: 'event', title: '小组讨论', source: '小组讨论' }] });
     const [entry] = previewChatEvents(output, '【截图 1】\n小组讨论\n2026年11月18日\n时间：14:30–16:00\n地点：图书馆', '2026-11-16');

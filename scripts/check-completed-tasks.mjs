@@ -784,6 +784,29 @@ try {
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda?.events.length === 1");
     assert.deepEqual((await data()).dailyMemos, seed.dailyMemos);
   });
+  await regression('one dated notice imports the meeting and dinner as separate timed items', async () => {
+    await reloadInteraction();
+    await evaluate("document.querySelector('.import-button').click()");
+    await wait("document.querySelector('#chat-source')");
+    const output = JSON.stringify({ events: [
+      {kind: 'event', title: '换届选举', time: '15:15', end: '17:30', location: '华北陶瓷城'},
+      {kind: 'event', title: '晚宴报名接龙', location: '华北陶瓷城', source: '如需参加晚宴，请下方接龙报名'},
+    ] });
+    await evaluate(`sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(output)})`);
+    await attemptInput('#chat-source', '换届选举\n日期：11月17日\n地点：华北陶瓷城\n时间：15:15—17:30\n晚宴：18:00，地点：日日鲜酒楼\n如需参加晚宴，请下方接龙报名。');
+    await pressEnter();
+    await wait("document.querySelectorAll('.chat-clock-input').length === 2");
+    const inputs = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), input => input.value)`);
+    assert.deepEqual(await inputs('.chat-preview-fields input[type=date]'), ['2026-11-17', '2026-11-17']);
+    assert.deepEqual(await inputs('.chat-clock-input'), ['15:15', '18:00']);
+    assert.deepEqual(await inputs('.chat-preview-fields input[type=time]'), ['17:30', '']);
+    assert.match((await inputs('.chat-preview-title input[type=text]'))[1], /晚宴.*日日鲜酒楼/);
+    await evaluate("document.querySelector('.chat-preview-actions .chat-primary').click()");
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda?.events.length === 2");
+    const items = (await data()).agenda.events;
+    assert.deepEqual(items.map(({date, startTime, endTime}) => [date, startTime, endTime]),
+      [['2026-11-17', '15:15', '17:30'], ['2026-11-17', '18:00', undefined]]);
+  });
   assert.deepEqual(errors, [], 'Browser exceptions or network failures');
   if (interactionFailures.length) throw new AggregateError(interactionFailures, 'Interaction preservation regressions failed');
 } finally {
