@@ -6,9 +6,11 @@ import { memoPeriods, type DailyMemos, type MemoPeriod } from '../types';
 import type { DailyMemoSchedules } from '../memoSchedule';
 import { chatImageLimits, unpackChatImages, validateChatImages } from '../chatImportImages';
 import './chatImport.css';
+import type { CaptureSeed } from './CapturePanel';
 
 interface Props {
   date: string;
+  seed?: CaptureSeed;
   memos: DailyMemos;
   schedules?: DailyMemoSchedules;
   existingFingerprints?: ReadonlySet<string>;
@@ -44,8 +46,8 @@ function Screenshot({ file, index }: { file: File; index: number }) {
   </button> : null;
 }
 
-export function ChatImportPanel({ date, memos, schedules, existingFingerprints, onImport, onUndo, onBack }: Props) {
-  const [text, setText] = useState('');
+export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, onImport, onUndo, onBack }: Props) {
+  const [text, setText] = useState(seed?.text ?? '');
   const [reference, setReference] = useState(date);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,9 +55,9 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
   const [downloadingModel, setDownloadingModel] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[]>([]);
   const [layoutChoices, setLayoutChoices] = useState<ChatLayouts>({});
-  const [images, setImages] = useState<File[]>([]);
+  const [images, setImages] = useState<File[]>(seed?.files ?? []);
   const canExtract = !busy && !downloadingModel && Boolean(reference) && (text.trim().length > 0 || images.length > 0);
-  const imageQueue = useRef<File[]>([]);
+  const imageQueue = useRef<File[]>(seed?.files ?? []);
   const zone = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const processing = useRef(false);
@@ -191,6 +193,34 @@ export function ChatImportPanel({ date, memos, schedules, existingFingerprints, 
       if (mounted.current) setBusy(false);
     }
   };
+
+  const initialSeed = useRef(seed);
+  const handledSeed = useRef<CaptureSeed | undefined>(undefined);
+  useEffect(() => {
+    if (!seed || handledSeed.current === seed) return;
+    handledSeed.current = seed;
+    const first = seed === initialSeed.current;
+    void (async () => {
+      if (active.current) await cancel();
+      if (!mounted.current || handledSeed.current !== seed) return;
+      if (!first) {
+        setText(current => {
+          const next = [current.trim(), seed.text.trim()].filter(Boolean).join('\n\n');
+          // Do not truncate either source. The existing extraction limit is shown below.
+          return next;
+        });
+        setPreview([]); setLayoutChoices({}); setSourceSnapshot('');
+        setMessage('已合并快速记录内容，请重新提取并核对。');
+      }
+      if (seed.files?.length) {
+        try {
+          const batch = first ? seed.files : [...imageQueue.current, ...seed.files];
+          validateChatImages(batch); updateImages(batch);
+        } catch (error) { if (first) updateImages([]); setMessage(String(error)); }
+      }
+      if (seed.nativeId) void readNativeDrop(seed.nativeId);
+    })();
+  }, [seed]);
 
   receiveDrop.current = ({ id, text: value }) => {
     if (id) void readNativeDrop(id);

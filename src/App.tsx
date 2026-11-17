@@ -6,6 +6,10 @@ import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
 import { Quadrant } from './components/Quadrant';
 import { SettingsModal } from './components/SettingsModal';
+import { CapturePanel, type CaptureSeed } from './components/CapturePanel';
+import { captureCommit, planCommit, type CaptureCommit } from './captureCommit';
+import type { CaptureDraft } from './captureModel';
+import type { PlanRequest } from './components/DayPlanner';
 import { TitleBar } from './components/TitleBar';
 import { CalendarPanel } from './components/CalendarPanel';
 import { defaultMemoSchedule, type DailyMemoSchedules, type MemoSchedule } from './memoSchedule';
@@ -42,6 +46,10 @@ export default function App() {
   const [dailyMemoSchedules, setDailyMemoSchedules] = useState<DailyMemoSchedules>();
   const [agenda, setAgenda] = useState<AgendaData>();
   const [importOpen, setImportOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [capturePreviews, setCapturePreviews] = useState<CaptureDraft[]>([]);
+  const [captureDate, setCaptureDate] = useState<string>();
+  const [importSeed, setImportSeed] = useState<CaptureSeed>();
   const [savedRevision, setSavedRevision] = useState(0);
   const remindersBusy = useRef(false);
   const reminded = useRef(new Set<string>());
@@ -126,7 +134,7 @@ export default function App() {
       if(!canEdit())return;
       const {id,text,x,y,name}=event.payload;
       const hit=document.elementFromPoint(x,y);
-      const row=hit?.closest<HTMLElement>('.task-item, .memo-section, .chat-import-zone');
+      const row=hit?.closest<HTMLElement>('.task-item, .memo-section, .chat-import-zone, .capture-panel');
       if(row){row.dispatchEvent(new CustomEvent('focus-matrix:file-drop',{detail:{id,text}}));return;}
       const quadrant=hit?.closest<HTMLElement>('.quadrant')?.dataset.quadrant as QuadrantType|undefined;
       if(!quadrant||!quadrants.includes(quadrant)){setSaveNotice('请将文件拖到任务、备忘录时段或四象限空白处');return;}
@@ -389,6 +397,42 @@ export default function App() {
       restoringRef.current = false; refreshInteractionLock();
     }
   };
+  const commitCaptureChange = async (build: (current: AppData, baseline: AppData) => CaptureCommit) => {
+    const store = storeRef.current;
+    if (!store || !canEdit()) throw Error('当前正在保存，请稍后重试。');
+    restoringRef.current = true; refreshInteractionLock();
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    let committed: CaptureCommit | undefined;
+    const operation = saveQueue.current.catch(() => undefined).then(async () => {
+      if (!store.baseline) throw Error('本地存储未就绪。');
+      committed = build(dataRef.current, store.baseline);
+      if (committed.count) await saveData(store, committed.persisted);
+    });
+    saveQueue.current = operation;
+    try {
+      await operation;
+      if (!committed) throw Error('保存失败。');
+      if (committed.count) {
+        dataRef.current = committed.visible;
+        setTasks(committed.visible.tasks); setAgenda(committed.visible.agenda);
+        setDailyMemoSchedules(committed.visible.dailyMemoSchedules);
+        setSaveError(false); setSavedRevision(value => value + 1);
+      }
+      return committed.count;
+    } catch (error) {
+      logError('快速记录保存失败', error);
+      throw Error(error instanceof Error && !error.message.includes('Simulated') ? error.message : '保存失败，请重试。');
+    } finally { restoringRef.current = false; refreshInteractionLock(); }
+  };
+  const saveCapture = (drafts: CaptureDraft[]) => commitCaptureChange((current, baseline) =>
+    captureCommit(current, baseline, drafts, new Date().toISOString(), () => crypto.randomUUID()));
+  const planDay = async (request: PlanRequest) => { await commitCaptureChange((current, baseline) =>
+    planCommit(current, baseline, request, new Date().toISOString(), () => crypto.randomUUID())); };
+  const captureToImport = (seed: CaptureSeed) => {
+    if (!canEdit()) return;
+    setImportSeed(seed); setCaptureOpen(false);
+    setSettings(current => ({ ...current, calendarOpen: true })); setImportOpen(true);
+  };
   const importChat = async (entries: ChatEntry[], modes: ChatLayouts) => {
     if (!canEdit()) throw new Error('当前正在保存，请稍后重试。');
     const current = dataRef.current;
@@ -438,7 +482,7 @@ export default function App() {
     setAgenda(next); setTasks(dataRef.current.tasks); setTaskSaveRequest(value => value + 1);
     setSaveNotice('已关联到“重要不紧急”待办，可在四宫格调整象限');
   };
-  const openImport = () => { if (canEdit()) { setSettings(current => ({ ...current, calendarOpen: true })); setImportOpen(true); } };
+  const openImport = () => { if (canEdit()) { setImportSeed(undefined); setCaptureOpen(false); setSettings(current => ({ ...current, calendarOpen: true })); setImportOpen(true); } };
   const toggleCalendar = () => {if(canEdit()){setImportOpen(false);setSettings((current) => ({ ...current, calendarOpen: !current.calendarOpen }));}};
   const openHistory = async () => { await flushSave(); setHistoryOpen(true); };
   const saveVersion = async () => {
@@ -485,6 +529,17 @@ export default function App() {
     finally { restoringRef.current = false; refreshInteractionLock(); }
   };
 
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k' && canEdit()) {
+        event.preventDefault(); setCaptureOpen(true);
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
+      }
+    };
+    document.addEventListener('keydown', shortcut);
+    return () => document.removeEventListener('keydown', shortcut);
+  }, [canEdit]);
+
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
     {updating && <div className="save-error" role="status">正在保存当前完整版本并准备更新，请稍候…</div>}
@@ -493,8 +548,10 @@ export default function App() {
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
     <TitleBar onSettings={() => setSettingsOpen(true)}
-      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
-    {settings.calendarOpen ? <CalendarPanel today={today} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
+      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onCapture={() => { if (canEdit()) setCaptureOpen(value => !value); }} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
+    <CapturePanel open={captureOpen} today={today} contextDate={settings.calendarOpen ? captureDate ?? today : undefined}
+      onClose={() => setCaptureOpen(false)} onSave={saveCapture} onPreviewChange={setCapturePreviews} onOpenImport={captureToImport} />
+    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} capturePreviews={capturePreviews} onPlan={planDay} importSeed={importSeed} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
       }} onDiaryChange={updateDiary} onChange={updateMemo} onChatImport={importChat} onChatUndo={undoChat} /> : <main className="matrix" aria-label="艾森豪威尔任务矩阵">

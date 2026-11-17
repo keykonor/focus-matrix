@@ -1,12 +1,39 @@
 import { openSettingsSection } from './open-settings-section.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer } from 'node:net';
+import { build } from 'vite';
 import { setTimeout as delay } from 'node:timers/promises';
 
-await mkdir(join(process.cwd(), 'outputs'), { recursive: true });
+const port = async () => {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const value = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return value;
+};
+const webPort = await port(), debugPort = await port();
+const origin = `http://127.0.0.1:${webPort}`;
+await mkdir('outputs', { recursive: true });
 const profile = await mkdtemp(join(process.cwd(), 'outputs', 'calendar-browser-'));
+const site = join(profile, 'site');
+await build({ configFile: 'vite.config.ts', build: { outDir: site, emptyOutDir: true,
+  rollupOptions: { input: 'calendar-preview.html' } } });
+const server = createHttpServer(async (request, response) => {
+  const name = new URL(request.url, origin).pathname;
+  if (name === '/favicon.ico') { response.writeHead(204).end(); return; }
+  const path = resolve(site, `.${decodeURIComponent(name === '/' ? '/calendar-preview.html' : name)}`);
+  if (!path.startsWith(site + '\\')) { response.writeHead(403).end(); return; }
+  try {
+    const content = await readFile(path);
+    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' })[extname(path)] ?? 'application/octet-stream' });
+    response.end(content);
+  } catch { response.writeHead(404).end(); }
+});
+await new Promise(resolve => server.listen(webPort, '127.0.0.1', resolve));
 const browser = spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', [
   '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--no-proxy-server',
   '--remote-debugging-port=9239', `--user-data-dir=${profile}`, 'about:blank',
@@ -75,7 +102,7 @@ try {
   await send('Runtime.enable');
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 720, height: 480, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: 'http://127.0.0.1:1420/calendar-preview.html' });
+  await send('Page.navigate', { url: origin + '/calendar-preview.html' });
   await waitFor("document.querySelector('.calendar-button')?.disabled === false && document.querySelector('.task-text')", 'initial load');
   await delay(600);
   const originalTasks = (await saved()).tasks;
@@ -202,6 +229,11 @@ try {
     await waitFor("document.querySelector('.history-task-counts')", 'history preview');
   };
   const selectVersion = async (id) => {
+    while (!await evaluate(`Boolean(document.querySelector('[data-version-id="${id}"]'))`)) {
+      assert.ok(await evaluate("Boolean(document.querySelector('.history-more:not(:disabled)'))"), 'Saved history version must remain available');
+      await evaluate("document.querySelector('.history-more').click()");
+      await delay(60);
+    }
     await evaluate(`document.querySelector('[data-version-id="${id}"]').click()`);
     await waitFor(`document.querySelector('[data-version-id="${id}"]').getAttribute('aria-pressed') === 'true' && !document.querySelector('.history-restore').disabled`, 'version preview');
   };
@@ -318,4 +350,5 @@ try {
 } finally {
   if (socket?.readyState === WebSocket.OPEN) { await send('Browser.close').catch(() => {}); socket.close(); }
   browser.kill();
+  await new Promise(resolve => server.close(resolve));
 }

@@ -100,7 +100,7 @@ try {
   await mkdir(join('outputs', 'subtasks-20261104'), { recursive: true });
   await send('Page.navigate', { url: origin + '/calendar-preview.html' });
   await wait("document.querySelectorAll('.subtask-row').length===2 && document.querySelector('.calendar-button')?.disabled===false");
-  assert.equal(await evaluate("document.querySelectorAll('.document-actions,.document-link-entry,input[type=file]').length"),0);
+  assert.equal(await evaluate("document.querySelectorAll('.matrix .document-actions,.matrix .document-link-entry,.matrix input[type=file]').length"),0);
   await evaluate('(() => {const target=document.querySelector(' + JSON.stringify(root + ' .task-text') + ');const dt=new DataTransfer();dt.items.add(new File(["synthetic document"],"测试报告.pdf",{type:"application/pdf"}));target.dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,cancelable:true}));})()');
   await wait("document.querySelector('.document-open')?.textContent==='测试报告.pdf'");
   await click(root + ' .document-open');

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { agendaConflicts, agendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
@@ -18,6 +18,9 @@ interface Props {
   hasMemoRecords: boolean;
   onChange: (next: AgendaData) => void;
   onCreateTask?: (eventId: string) => void;
+  hideList?: boolean;
+  editEventId?: string;
+  onEditConsumed?: () => void;
 }
 
 type Draft = Pick<CalendarEvent, 'text' | 'date' | 'period' | 'startTime' | 'endTime' | 'deadline' | 'repeat' | 'remindMinutes'> & { id?: string };
@@ -34,7 +37,7 @@ function AgendaText({ text, onLinkError }: { text: string; onLinkError: () => vo
   })}</>;
 }
 
-export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChange, onCreateTask }: Props) {
+export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChange, onCreateTask, hideList, editEventId, onEditConsumed }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
@@ -48,6 +51,13 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
       ...memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => !event.startTime && event.period === period) })),
     ]
     : memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => event.period === period) }));
+
+  useEffect(() => {
+    if (!editEventId) return;
+    const event = agenda.events.find(item => item.id === editEventId);
+    if (event) setDraft({ ...event });
+    onEditConsumed?.();
+  }, [editEventId, agenda, onEditConsumed]);
 
   const update = (patch: Partial<Draft>) => setDraft(current => current && { ...current, ...patch });
   const save = (event: FormEvent<HTMLFormElement>) => {
@@ -146,7 +156,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
       </div>
     </form>}
     {!occurrences.length && !draft && !hasMemoRecords && <p className="agenda-empty">当天暂无日程</p>}
-    {groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
+    {!hideList && groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
       <h4>{group.label}</h4><ul>{group.events.map(renderOccurrence)}</ul>
     </section>)}
   </section>;
