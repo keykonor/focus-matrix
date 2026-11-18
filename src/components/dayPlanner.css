@@ -74,7 +74,7 @@
 .planner-block-time { font-size: 10px; overflow-wrap: anywhere; }
 .day-planner .planner-block.is-point { padding-block: 3px; border-left-width: 2px; border-radius: 2px; }
 .day-planner .planner-block.is-deadline { border-left-style: dotted; }
-.day-planner .planner-block.is-preview { background: var(--planner-paper); border: 1px dashed var(--planner-preview); color: var(--planner-preview); opacity: 1; }
+.day-planner .planner-block.is-preview { background: var(--planner-paper); border: 1px dashed var(--planner-preview); color: var(--planner-preview); opacity: 1; pointer-events: none; }
 .day-planner .planner-block.is-completed { opacity: .65; }
 .planner-block.is-completed .planner-block-title { text-decoration: line-through; }
 .day-planner .planner-block.is-selected { outline: 2px solid var(--planner-accent); outline-offset: 1px; z-index: 2; }

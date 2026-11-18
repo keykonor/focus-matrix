@@ -35,7 +35,8 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onPrev
     setDrafts(value.trim() ? parse(value) : []);
   };
   useEffect(() => { onPreviewChange(open && !choose && !long ? drafts : []); }, [open, choose, long, drafts, onPreviewChange]);
-  useEffect(() => { if (open) { if (!text.trim()) reference.current = { today, contextDate }; field.current?.focus(); } }, [open]);
+  useEffect(() => { if (open && !text.trim()) reference.current = { today, contextDate }; }, [open]);
+  useEffect(() => { if (open && !busy) field.current?.focus(); }, [open, busy]);
   useLayoutEffect(() => {
     const el = zone.current;
     const receive = (event: Event) => {
@@ -56,7 +57,6 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onPrev
       const count = await onSave(drafts);
       setText(''); setDrafts([]); setBatch(undefined);
       setMessage(count ? `已保存 ${count} 条记录。` : '相同日程已存在，没有新增。');
-      field.current?.focus();
     } catch (error) { setMessage(error instanceof Error ? error.message : '保存失败，请重试。'); }
     finally { saving.current = false; setBusy(false); }
   };

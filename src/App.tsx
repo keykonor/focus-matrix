@@ -47,6 +47,7 @@ export default function App() {
   const [agenda, setAgenda] = useState<AgendaData>();
   const [importOpen, setImportOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const captureButton = useRef<HTMLButtonElement>(null);
   const [capturePreviews, setCapturePreviews] = useState<CaptureDraft[]>([]);
   const [captureDate, setCaptureDate] = useState<string>();
   const [importSeed, setImportSeed] = useState<CaptureSeed>();
@@ -547,10 +548,13 @@ export default function App() {
     <div ref={interactionRoot} inert={interactionLocked} aria-disabled={interactionLocked} style={{ display: 'contents' }}
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
-    <TitleBar onSettings={() => setSettingsOpen(true)}
+    <TitleBar onSettings={() => setSettingsOpen(true)} captureButtonRef={captureButton}
       today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onCapture={() => { if (canEdit()) setCaptureOpen(value => !value); }} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
     <CapturePanel open={captureOpen} today={today} contextDate={settings.calendarOpen ? captureDate ?? today : undefined}
-      onClose={() => setCaptureOpen(false)} onSave={saveCapture} onPreviewChange={setCapturePreviews} onOpenImport={captureToImport} />
+      onClose={() => {
+        setCaptureOpen(false);
+        captureButton.current?.focus();
+      }} onSave={saveCapture} onPreviewChange={setCapturePreviews} onOpenImport={captureToImport} />
     {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} capturePreviews={capturePreviews} onPlan={planDay} importSeed={importSeed} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));

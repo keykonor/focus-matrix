@@ -1,9 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type FormEvent } from 'react';
-import { agendaConflicts, agendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
+import { agendaConflicts, agendaForDate, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
 import { memoPeriods, type MemoPeriod, type Task } from '../types';
+import { AgendaDeleteConfirmation } from './AgendaDeleteConfirmation';
 import '../agenda.css';
 
 const periodNames: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
@@ -42,6 +43,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
   const occurrences = agendaForDate(agenda, date);
+  const hasContinuation = mode === 'hourly' && overnightAgendaForDate(agenda, date).length > 0;
   const conflicts = agendaConflicts(agenda, date);
   const draftSource = draft?.id ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
@@ -58,6 +60,9 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
     if (event) setDraft({ ...event });
     onEditConsumed?.();
   }, [editEventId, agenda, onEditConsumed]);
+  useEffect(() => {
+    if (draft?.id && !draftSource) setDraft(undefined);
+  }, [draft?.id, draftSource]);
 
   const update = (patch: Partial<Draft>) => setDraft(current => current && { ...current, ...patch });
   const save = (event: FormEvent<HTMLFormElement>) => {
@@ -96,15 +101,12 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
         <div className={event.isCompleted ? 'agenda-text is-completed' : 'agenda-text'}><AgendaText text={event.text} onLinkError={() => setLinkError(true)} /></div>
         {event.taskId && <div className="agenda-item-meta">{task ? `关联任务${task.completed ? '已完成' : '待完成'}` : '关联任务已归档或删除'}</div>}
         {event.sourceText && <details className="agenda-source"><summary>聊天原文</summary><p>{event.sourceText}</p></details>}
-        {deleteId === event.id && <div className="agenda-delete-confirm" role="group" aria-label="确认删除日程">
-          <span>{event.repeat && event.repeat !== 'none' ? '删除这项重复日程及其全部日期？' : '删除这项日程？'}</span>
-          <button type="button" onClick={() => setDeleteId(undefined)}>取消</button>
-          <button type="button" onClick={() => {
+        {deleteId === event.id && <AgendaDeleteConfirmation repeat={event.repeat}
+          onCancel={() => setDeleteId(undefined)} onConfirm={() => {
             onChange({ ...agenda, events: agenda.events.filter(item => item.id !== event.id) });
             if (draft?.id === event.id) setDraft(undefined);
             setDeleteId(undefined);
-          }}>确认删除</button>
-        </div>}
+          }} />}
       </div>
       <div className="agenda-item-actions">
         {!event.taskId && onCreateTask && <button type="button" onClick={() => onCreateTask(event.id)}>生成任务</button>}
@@ -155,7 +157,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
         <button type="submit" className="agenda-save" disabled={!draft.text.trim() || Boolean(draft.startTime && draft.endTime === draft.startTime)}>保存日程</button>
       </div>
     </form>}
-    {!occurrences.length && !draft && !hasMemoRecords && <p className="agenda-empty">当天暂无日程</p>}
+    {!occurrences.length && !hasContinuation && !draft && !hasMemoRecords && <p className="agenda-empty">当天暂无日程</p>}
     {!hideList && groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
       <h4>{group.label}</h4><ul>{group.events.map(renderOccurrence)}</ul>
     </section>)}

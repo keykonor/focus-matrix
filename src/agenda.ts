@@ -219,6 +219,12 @@ function nearbyDate(date: string, offset: number): string {
   return new Date(Date.parse(date) + offset * dayLength).toISOString().slice(0, 10);
 }
 
+export function overnightAgendaForDate(agenda: AgendaData, date: string): AgendaOccurrence[] {
+  if (!validDate(date)) return [];
+  return agendaForDate(agenda, nearbyDate(date, -1)).filter(event =>
+    event.startTime && event.endTime && event.endTime < event.startTime && event.endTime !== '00:00' && !event.deadline);
+}
+
 export function agendaConflicts(agenda: AgendaData, date: string): Array<[string, string]> {
   if (!validDate(date)) return [];
   const ranges = [nearbyDate(date, -1), date].flatMap((key, index) => agendaForDate(agenda, key).flatMap(event => {

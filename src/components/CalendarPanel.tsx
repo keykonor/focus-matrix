@@ -157,6 +157,7 @@ export function CalendarPanel({
           const occurrenceDate = occursToday ? selectedDate : agenda.events.find(event => event.id === id)?.date;
           if (occurrenceDate) onAgendaChange?.(setAgendaCompletion(agenda, id, occurrenceDate, completed, new Date().toISOString()));
         }}
+        onDelete={onAgendaChange && (id => onAgendaChange({ ...agenda, events: agenda.events.filter(event => event.id !== id) }))}
         onEdit={setEditEventId} onCreateTask={onCreateAgendaTask}
         renderMemo={hour => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
           attachments={schedule.attachments?.[`hour-${hour}`] ?? ''} onAttachmentsChange={update => updateAttachments(`hour-${hour}`, update)}

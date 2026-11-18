@@ -1,7 +1,7 @@
 .capture-panel { flex: none; margin: 0 18px 10px; padding: 14px 18px; max-height: 48vh; overflow: auto; border: 1px solid #aac7b6; border-radius: 8px; color: #365d50; background: #f5fbef; }
 .capture-panel[hidden] { display: none; }
 .capture-heading, .capture-heading > div, .capture-footer, .capture-footer > div { display:flex; gap:12px; align-items:center; justify-content:space-between; }
-.capture-heading span, .capture-message, .capture-row small { font-size:12px; color:#648574; }
+.capture-heading span, .capture-message, .capture-row small { font-size:12px; color:#506f5f; }
 .capture-panel button { border:1px solid #bdd3c3; border-radius:5px; color:inherit; background:transparent; padding:6px 9px; font:inherit; font-size:12px; cursor:pointer; }
 .capture-panel button:hover { background:#e5f1e9; }
 .capture-panel :is(input:not([type=checkbox]),textarea,select) { color:inherit; background:#ffffffa8; border:1px solid #bdd3c3; border-radius:5px; padding:6px 8px; font:inherit; min-width:0; width:100%; box-sizing:border-box; }

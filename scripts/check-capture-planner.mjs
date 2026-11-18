@@ -132,6 +132,7 @@ try {
   assert.equal(await evaluate("window.interactionCheck.pending('commit_local_data')"),1,'Enter while save pending must not duplicate writes');
   await evaluate("window.interactionCheck.release('commit_local_data')");
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks.some(t=>t.text==='新增无日期待办')");
+  await wait("document.activeElement.id==='capture-input' && !document.activeElement.disabled");
   assert.equal((await saved()).tasks.filter(t=>t.text==='新增无日期待办').length,1);
   assert.equal((await saved()).tasks[0].text,original.tasks[0].text,'narrow capture does not commit unrelated text draft');
   assert.equal(await evaluate("document.querySelector('[data-task-id=existing-task] .task-text').value"),'尚未按回车的矩阵草稿');
@@ -183,6 +184,7 @@ try {
   await wait("document.activeElement.type==='date'");
   await keyboardActivate('.planner-proposal-actions button[type=button]');
   await wait("!document.querySelector('.planner-proposal')");
+  assert.equal(await evaluate(`document.activeElement.matches(${JSON.stringify(planButton)})`),true,'cancel returns focus to the arrangement button');
   assert.deepEqual(await saved(),beforePlan,'cancel planning must not save');
   await keyboardActivate(planButton);
   await wait("document.querySelector('.planner-proposal')");
@@ -290,6 +292,7 @@ try {
     await evaluate(`(()=>{const data=JSON.parse(sessionStorage.getItem('calendar-check-data'));data.agenda.events.push({id:'overnight-regression',date:${JSON.stringify(yesterday)},period:'evening',startTime:'23:30',endTime:'01:00',text:'跨夜延续验收',completed:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});sessionStorage.setItem('calendar-check-data',JSON.stringify(data));})()`);
     await send('Page.reload');
     await wait("document.querySelector('[data-event-id=overnight-regression]')");
+    assert.equal(await evaluate("Boolean(document.querySelector('.agenda-empty'))"),false,'a visible overnight event prevents an empty-state message');
     await click('[data-event-id=overnight-regression]');
     await wait("document.querySelector('.planner-selection input[type=checkbox]')");
     await evaluate("document.querySelector('.planner-selection input[type=checkbox]').click()");
