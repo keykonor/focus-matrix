@@ -197,7 +197,8 @@ try {
   await click('[data-event-id="'+eventId+'"]');
   await evaluate("document.querySelector('.planner-event-actions button').click()");
   await wait("document.querySelector('.planner-proposal')");
-  await type('.planner-proposal input[type=time]','16:00');
+  await type('.planner-proposal input[type=time]', '16:00');
+  await type('.planner-proposal input[id$=-end]', '17:00');
   await keyboardActivate('.planner-confirm');
   await wait("!document.querySelector('.planner-proposal')");
   assert.equal((await saved()).agenda.events.at(-1).startTime,'16:00');
@@ -212,6 +213,17 @@ try {
   await wait("document.querySelector('[data-period=morning]')");
   assert.equal(await evaluate("document.querySelector('.planner-time-grid') || document.querySelector('.agenda-item')"),null);
   assert.equal((await saved()).dailyMemoSchedules[today].notes[9],'原有小时备忘录');
+  await type('[data-period=afternoon]', '同一天的下午安排');
+  await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemos?.[${JSON.stringify(today)}]?.afternoon==='同一天的下午安排'`);
+  const mixedLabels = await evaluate("[...document.querySelectorAll('.agenda-summary button')].map(button => button.textContent)");
+  assert.deepEqual(mixedLabels, ['下午', '09:00', '16:00–17:00'], 'mixed day shows both sets of times in the same box');
+  await click('.agenda-summary li:last-child button');
+  await wait("document.activeElement.dataset.period === 'hour-16'");
+  assert.equal((await saved()).dailyMemoSchedules[today].mode, 'periods', 'cross-layout jump is temporary');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.agenda-summary button')].map(button => button.textContent)"), mixedLabels);
+  await click('.agenda-summary button');
+  await wait("document.activeElement.dataset.period === 'afternoon'");
+  check('A mixed day displays both kinds of time and jumps between layouts without changing the saved mode');
   await click('[aria-controls=memo-schedule-editor]');
   await evaluate("document.querySelector('.memo-mode-picker button').click()");
   await click('.memo-schedule-apply');

@@ -21,6 +21,7 @@ interface Props {
   occupiedPeriods: MemoPeriod[];
   occupiedHours: number[];
   onChange: (next: AgendaData) => void;
+  onJump: (mode: Props['mode'], field: string) => void;
   onCreateTask?: (eventId: string) => void;
   editEventId?: string;
   onEditConsumed?: () => void;
@@ -47,31 +48,28 @@ function agendaTimeLabel(event: CalendarEvent) {
       : '';
 }
 
-export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupiedHours, onChange, onCreateTask, editEventId, onEditConsumed }: Props) {
+export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupiedHours, onChange, onJump, onCreateTask, editEventId, onEditConsumed }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
-  const occurrences = agendaForDate(agenda, date).filter(event => agendaLayout(event) === mode);
-  const continuations = mode === 'hourly' ? overnightAgendaForDate(agenda, date).filter(event => agendaLayout(event) === mode) : [];
+  const occurrences = agendaForDate(agenda, date);
+  const continuations = overnightAgendaForDate(agenda, date).filter(event => agendaLayout(event) === 'hourly');
   const conflicts = mode === 'hourly' ? agendaConflicts({ ...agenda, events: agenda.events.filter(event => agendaLayout(event) === mode) }, date) : [];
   const draftSource = draft?.id ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
-  const groups = memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => event.period === period) }));
+  const periodEvents = occurrences.filter(event => agendaLayout(event) === 'periods');
+  const groups = memoPeriods.map(period => ({ key: period, label: periodNames[period], events: periodEvents.filter(event => event.period === period) }));
+  const periodSummary = groups.filter(group => group.events.length || occupiedPeriods.includes(group.key));
 
-  const summary = new Map<string, string>();
-  if (mode === 'hourly') {
-    for (const hour of occupiedHours) summary.set(hourLabel(hour), `hour-${hour}`);
-    for (const event of occurrences) {
-      if (event.startTime) summary.set(agendaTimeLabel(event), `hour-${Number(event.startTime.slice(0, 2))}`);
-    }
-    for (const event of continuations) summary.set(`00:00–${event.endTime}（昨日延续）`, 'hour-0');
-  } else {
-    for (const group of groups) {
-      if (group.events.length || occupiedPeriods.includes(group.key)) summary.set(group.label, group.key);
+  const hourlySummary = new Map(occupiedHours.map(hour => [hourLabel(hour), `hour-${hour}`]));
+  for (const event of occurrences) {
+    if (agendaLayout(event) === 'hourly' && event.startTime) {
+      hourlySummary.set(agendaTimeLabel(event), `hour-${Number(event.startTime.slice(0, 2))}`);
     }
   }
-  const summaryEntries = [...summary];
-  if (mode === 'hourly') summaryEntries.sort(([a], [b]) => a.localeCompare(b));
+  for (const event of continuations) hourlySummary.set(`00:00–${event.endTime}（昨日延续）`, 'hour-0');
+  const hourEntries = [...hourlySummary].sort(([a], [b]) => a.localeCompare(b));
+  const hasSummary = periodSummary.length > 0 || hourEntries.length > 0;
 
   useEffect(() => {
     if (!editEventId) return;
@@ -137,9 +135,12 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
       <h3>日程</h3>
       <button type="button" className="memo-schedule-button" onClick={() => setDraft({ text: '', date, period: 'morning', startTime: mode === 'hourly' ? '09:00' : undefined, repeat: 'none' })}>新建日程</button>
     </header>
-    {summaryEntries.length > 0 && <ul className="agenda-summary" aria-label="有安排的时段">
-      {summaryEntries.map(([label, field]) => <li key={label}>
-        <button type="button" onClick={() => document.getElementById(`memo-field-${field}`)?.focus()}>{label}</button>
+    {hasSummary && <ul className="agenda-summary" aria-label="有安排的时段">
+      {periodSummary.map(({ key, label }) => <li key={key}>
+        <button type="button" onClick={() => onJump('periods', key)}>{label}</button>
+      </li>)}
+      {hourEntries.map(([label, field]) => <li key={label}>
+        <button type="button" onClick={() => onJump('hourly', field)}>{label}</button>
       </li>)}
     </ul>}
     {conflicts.length > 0 && <p className="agenda-status" role="status">有 {conflicts.length} 组日程时间重叠。</p>}
@@ -179,7 +180,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
         <button type="submit" className="agenda-save" disabled={!draft.text.trim() || Boolean(draft.startTime && draft.endTime === draft.startTime)}>保存日程</button>
       </div>
     </form>}
-    {!summaryEntries.length && !draft && <p className="agenda-empty">当天暂无日程</p>}
+    {!hasSummary && !draft && <p className="agenda-empty">当天暂无日程</p>}
     {mode === 'periods' && groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
       <h4>{group.label}</h4><ul>{group.events.map(renderOccurrence)}</ul>
     </section>)}
