@@ -1,9 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
+import { agendaLayout, agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { ALL_PLANNER_HOURS, layoutDay, movedEndTime, plannerMinuteTop, PLANNER_HOUR_HEIGHT, timeMinutes, visiblePlannerHours, type PlanRequest, type TimedItem } from '../dayPlanner';
-import { visibleTaskText } from '../taskImages';
-import type { Task } from '../types';
 import { AgendaDeleteConfirmation } from './AgendaDeleteConfirmation';
 import './dayPlanner.css';
 
@@ -13,9 +11,7 @@ interface Props {
   date: string;
   today: string;
   agenda: AgendaData;
-  tasks: Task[];
   hours: number[];
-  previews?: Array<{ title: string; date: string; startTime: string; endTime?: string; deadline?: boolean }>;
   renderMemo: (hour: number) => ReactNode;
   onPlan: (request: PlanRequest) => Promise<void>;
   onComplete: (eventId: string, completed: boolean) => void;
@@ -30,7 +26,7 @@ const hourTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 const eventTime = (event: { startTime?: string; endTime?: string; deadline?: boolean }) => !event.startTime ? '待安排' :
   event.deadline ? `${event.startTime} 截止` : event.endTime ? `${event.startTime}—${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}` : `${event.startTime} 开始`;
 
-export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], renderMemo, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
+export function DayPlanner({ date, today, agenda, hours, renderMemo, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
   const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [proposal, setProposal] = useState<Proposal>();
@@ -53,13 +49,12 @@ export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], r
   const eventMap = new Map<string, AgendaOccurrence>();
   const timed: Array<TimedItem & { title: string; preview?: boolean }> = [];
   for (const event of [...continued, ...occurrences]) {
-    if (!event.startTime) continue;
+    if (!event.startTime || agendaLayout(event) !== 'hourly') continue;
     const key = `${event.id}:${event.occurrenceDate}`;
     eventMap.set(key, event);
     timed.push({ id: key, title: event.text, startTime: event.startTime, endTime: event.endTime, deadline: event.deadline,
       dayOffset: event.occurrenceDate === date ? 0 : -1 });
   }
-  previews.forEach((preview, index) => { if (preview.date === date) timed.push({ ...preview, id: `capture-preview-${index}`, preview: true }); });
   if (proposal?.date === date && Number.isFinite(timeMinutes(proposal.startTime)) &&
     (!proposal.endTime || Number.isFinite(timeMinutes(proposal.endTime)) && proposal.endTime !== proposal.startTime)) {
     timed.push({ ...proposal, id: 'planning-preview', title: proposal.title, preview: true });
@@ -67,36 +62,29 @@ export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], r
   const visibleHours = visiblePlannerHours(showAll ? ALL_PLANNER_HOURS : hours, timed);
   const layout = layoutDay(timed, visibleHours);
   const itemMap = new Map(timed.map(item => [item.id, item]));
-  const scheduledTaskIds = new Set([...continued, ...occurrences].filter(event => event.startTime && event.taskId).map(event => event.taskId));
-  const unplannedEvents = occurrences.filter(event => !event.startTime);
-  const unplannedTasks = tasks.filter(task => !task.completed && visibleTaskText(task.text).trim() && !scheduledTaskIds.has(task.id));
   const selectedEvent = selected ? eventMap.get(selected) : undefined;
 
-  const propose = (kind: 'event' | 'task', id: string, hour?: number, trigger?: HTMLButtonElement) => {
+  const propose = (id: string, hour?: number, trigger?: HTMLButtonElement) => {
     if (pending.current) return;
-    const event = kind === 'event' ? agenda.events.find(item => item.id === id) : undefined;
-    const task = kind === 'task' ? tasks.find(item => item.id === id && !item.completed) : undefined;
-    if (!event && !task) return;
+    const event = agenda.events.find(item => item.id === id);
+    if (!event) return;
     proposalTrigger.current = trigger ?? null;
     const startTime = hour === undefined ? event?.startTime ?? '09:00' : hourTime(hour);
-    setProposal({ eventId: event?.id, taskId: task?.id, date, title: visibleTaskText(event?.text ?? task!.text), startTime,
+    setProposal({ eventId: event.id, date, title: event.text, startTime,
       endTime: event?.startTime ? movedEndTime(event.startTime, event.endTime, startTime) : undefined,
       repeat: event?.repeat, deadline: event?.deadline });
     setError(''); setNotice('');
     requestAnimationFrame(() => root.current?.querySelector<HTMLInputElement>('.planner-proposal input')?.focus());
   };
-  const startDrag = (event: DragEvent, kind: 'event' | 'task', id: string) => {
+  const startDrag = (event: DragEvent, id: string) => {
     if (pending.current) { event.preventDefault(); return; }
-    event.dataTransfer.setData(planMime, JSON.stringify({ kind, id }));
+    event.dataTransfer.setData(planMime, id);
     event.dataTransfer.effectAllowed = 'move';
   };
   const drop = (event: DragEvent, hour: number) => {
     if (!event.dataTransfer.types.includes(planMime)) return;
     event.preventDefault(); event.stopPropagation();
-    try {
-      const item: { kind: 'event' | 'task'; id: string } = JSON.parse(event.dataTransfer.getData(planMime));
-      if (item.kind === 'event' || item.kind === 'task') propose(item.kind, item.id, hour);
-    } catch { /* External drags are handled by the memo fields. */ }
+    propose(event.dataTransfer.getData(planMime), hour);
   };
   const allowDrop = (event: DragEvent) => {
     if (event.dataTransfer.types.includes(planMime)) event.preventDefault();
@@ -125,7 +113,7 @@ export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], r
     {event.occurrenceDate === date || !event.repeat || event.repeat === 'none'
       ? <label><input type="checkbox" aria-label={`完成日程：${event.text}`} checked={event.isCompleted} onChange={change => onComplete(event.id, change.target.checked)} />完成</label>
       : <span className="planner-hint">请切到 {event.occurrenceDate} 管理此次完成状态。</span>}
-    <button type="button" onClick={click => propose('event', event.id, undefined, click.currentTarget)}>安排时间</button>
+    <button type="button" onClick={click => propose(event.id, undefined, click.currentTarget)}>安排时间</button>
     <button type="button" onClick={() => onEdit(event.id)}>编辑</button>
     {!event.taskId && onCreateTask && <button type="button" onClick={() => onCreateTask(event.id)}>生成待办</button>}
     {onDelete && <button type="button" onClick={click => {
@@ -170,15 +158,6 @@ export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], r
     </form>}
     {notice && <p className="planner-notice" role="status">{notice}</p>}
     <div className="planner-workspace">
-      <aside className="planner-backlog" aria-label="当日清单"><h4>当日清单 <span>{unplannedEvents.length + unplannedTasks.length}</span></h4>
-        <p className="planner-hint">拖到时间轴，或选择安排时间。</p>
-        {!unplannedEvents.length && !unplannedTasks.length && <p className="planner-hint">暂无待安排事项。用快速记录添加想做的事。</p>}
-        <ul>{unplannedEvents.map(event => <li key={`event-${event.id}`} className={event.isCompleted ? 'is-completed' : ''} draggable={!busy} onDragStart={drag => startDrag(drag, 'event', event.id)}>
-          <span className="planner-kind">日程{event.repeat && event.repeat !== 'none' ? ' · 重复' : ''}</span><p>{event.text}</p>{controls(event)}
-        </li>)}{unplannedTasks.map(task => <li key={`task-${task.id}`} draggable={!busy} onDragStart={drag => startDrag(drag, 'task', task.id)}>
-          <span className="planner-kind">四宫格待办</span><p>{visibleTaskText(task.text)}</p><button type="button" onClick={click => propose('task', task.id, undefined, click.currentTarget)}>安排时间</button>
-        </li>)}</ul>
-      </aside>
       <div className="planner-timeline-section">
         {selectedEvent && <section className="planner-selection" aria-label="已选日程"><div><strong>{selectedEvent.text}</strong><button type="button" aria-label="收起日程详情" onClick={() => { setSelected(undefined); setDeleteId(undefined); }}>×</button></div>
           <p>{selectedEvent.occurrenceDate !== date ? '昨日延续 · ' : ''}{eventTime(selectedEvent)}{selectedEvent.repeat && selectedEvent.repeat !== 'none' ? ' · 重复日程' : ''}</p>{controls(selectedEvent)}
@@ -202,7 +181,7 @@ export function DayPlanner({ date, today, agenda, tasks, hours, previews = [], r
               className={`planner-block${item.point ? ' is-point' : ''}${item.deadline ? ' is-deadline' : ''}${source.preview ? ' is-preview' : ''}${event?.isCompleted ? ' is-completed' : ''}${selected === item.id ? ' is-selected' : ''}`}
               style={{ top: item.top, height: item.height, left: `calc(${item.column / item.columns * 100}% + 3px)`, width: `calc(${100 / item.columns}% - 6px)` }}
               aria-label={`${source.title}，${time}${source.preview ? '，未保存' : ''}`} title={`${source.title}\n${time}${source.preview ? '\n未保存' : '\n点击查看或安排时间'}`}
-              onClick={() => { setSelected(item.id); setDeleteId(undefined); }} onDragStart={drag => event && startDrag(drag, 'event', event.id)}>
+              onClick={() => { setSelected(item.id); setDeleteId(undefined); }} onDragStart={drag => event && startDrag(drag, event.id)}>
               <span className="planner-block-title">{source.preview ? '未保存 · ' : ''}{item.point ? `${item.deadline ? '◆ ' : ''}${item.startTime}${item.deadline ? ' 截止' : ''} · ` : ''}{source.title}</span>
               {!item.point && item.height >= 36 && <span className="planner-block-time">{time}</span>}
             </button>;

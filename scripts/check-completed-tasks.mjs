@@ -58,6 +58,7 @@ const task = (id, completed) => ({ id, text: `${id} 的完整内容\n第二行 `
   quadrant: 'important-urgent', createdAt: '2026-10-16T08:00:00+08:00', updatedAt: '2026-10-16T20:00:00+08:00' });
 const seed = { tasks: [task('已完成甲', true), task('未完成', false), task('已完成乙', true)],
   settings: { autostart: false, alwaysOnTop: false, desktopMode: false, opacity: 90, fontSize: 'large', showCompleted: true, closeBehavior: 'tray', calendarOpen: false },
+  dailyDiaries: {},
   dailyMemos: { '2026-10-16': { morning: '必须保留的备忘录', afternoon: '', evening: '', updatedAt: '2026-10-16T08:00:00+08:00' } },
   taskDay: '2026-10-16', completedTasks: [{ id: 'previous-archive', task: task('原有仓库记录', true), archivedAt: '2026-10-15T08:00:00+08:00', archivedDate: '2026-10-15' }] };
 try {
@@ -624,8 +625,11 @@ try {
     await wait("document.querySelector('[data-period=\"hour-9\"]')?.value === '合成小时备忘'");
     await send('Page.reload'); await delay(1000);
     await wait("document.querySelector('[data-period=\"hour-9\"]')?.value === '合成小时备忘' && !document.querySelector('[data-period=\"hour-8\"]')");
-    await wait("document.querySelector('.memo-morning .task-image-preview') && document.querySelector('.memo-hour-9 .document-open')");
-    await evaluate(`(() => { document.querySelector('.memo-hour-9 .document-open').click();
+    await wait("!document.querySelector('.memo-morning') && document.querySelector('.memo-hour-9 .document-open')");
+    await evaluate("document.querySelector('.memo-hour-9 .document-open').click()");
+    await openEditor(); await chooseMode('periods'); await apply();
+    await wait("document.querySelector('.memo-morning .task-image-preview') && !document.querySelector('.memo-hour-9')");
+    await evaluate(`(() => {
       const field=document.querySelector('.memo-morning textarea'); field.focus();
       const at=field.value.indexOf('https://example.com/memo'); field.setSelectionRange(at+8,at+8);
       field.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
@@ -709,7 +713,8 @@ try {
     await send('Page.reload');
     await wait("document.querySelector('[data-date=\"2026-10-19\"]')");
     await evaluate("document.querySelector('[data-date=\"2026-10-19\"]').click()");
-    await wait("document.querySelectorAll('.agenda-item').length === 3");
+    await wait("document.querySelector('.daily-memos')?.dataset.selectedDate === '2026-10-19'");
+    assert.equal(await evaluate("document.querySelectorAll('.agenda-item').length"), periods.agenda.events.filter(e => e.date === '2026-10-19' && (e.layout === 'periods' || !e.startTime)).length);
     await openImport();
     await evaluate("document.querySelector('.chat-preview-actions .chat-quiet').click()");
     await wait(`${persisted}.agenda.batches[1]?.undoneAt && ${persisted}.agenda.events.length === 2`);

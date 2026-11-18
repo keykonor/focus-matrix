@@ -6,6 +6,7 @@ export interface CalendarEvent {
   id: string;
   date: string;
   period: MemoPeriod;
+  layout?: 'periods' | 'hourly';
   startTime?: string;
   endTime?: string;
   deadline?: boolean;
@@ -73,6 +74,7 @@ function isEvent(value: unknown): value is CalendarEvent {
   if (!isRecord(value)) return false;
   return nonempty(value.id) && validDate(value.date) && periods.includes(value.period as MemoPeriod) &&
     nonempty(value.text) && typeof value.completed === 'boolean' && validStamp(value.createdAt) && validStamp(value.updatedAt) &&
+    optional(value.layout, layout => layout === 'periods' || layout === 'hourly') &&
     optional(value.startTime, validTime) &&
     optional(value.endTime, time => validTime(time) && value.startTime !== undefined && time !== value.startTime) &&
     optional(value.deadline, deadline => typeof deadline === 'boolean' && (!deadline || (value.startTime !== undefined && value.endTime === undefined))) &&
@@ -136,7 +138,7 @@ export function importAgendaEntries(agenda: AgendaData, entries: readonly Agenda
     const endTime = entry.endTime ?? legacy?.[2];
     const deadline = entry.deadline ?? (legacy?.[3] ? true : undefined);
     const text = (entry.description ?? (legacy ? entry.text.slice(legacy[0].length) : entry.text)).trim();
-    const fields = { date, period, startTime, endTime, deadline, sourceText, text, createdAt: now, updatedAt: now, completed: false };
+    const fields = { ...(startTime && entry.hour === undefined && { layout: 'periods' as const }), date, period, startTime, endTime, deadline, sourceText, text, createdAt: now, updatedAt: now, completed: false };
     const key = chatEntryFingerprint(fields);
     if (keys.has(key)) continue;
     batchId ??= createId();
@@ -185,6 +187,10 @@ function isRepeating(event: CalendarEvent): boolean {
 
 function minutesAt(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
+export function agendaLayout(event: CalendarEvent) {
+  return event.layout ?? (event.startTime ? 'hourly' : 'periods');
 }
 
 export function agendaForDate(agenda: AgendaData, date: string): AgendaOccurrence[] {

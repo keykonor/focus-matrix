@@ -8,12 +8,11 @@ interface Props {
   onSave: () => void;
   saving?: boolean;
   onImport?: () => void;
-  onCapture?: () => void;
-  captureButtonRef?: Ref<HTMLButtonElement>;
+  importButtonRef?: Ref<HTMLButtonElement>;
   disabled?: boolean;
 }
 
-export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, saving, onImport, onCapture, captureButtonRef, disabled }: Props) {
+export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, saving, onImport, importButtonRef, disabled }: Props) {
   return <header className="title-bar">
     <div className="title-start">
       <button className="calendar-button" type="button" onClick={onCalendar} disabled={disabled}
@@ -27,8 +26,7 @@ export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, 
       <div className="brand">Focus Matrix</div>
     </div>
     <div className="title-actions">
-      <button ref={captureButtonRef} className="history-button capture-button" type="button" disabled={disabled} onClick={onCapture} title="快速记录 Ctrl+K">快速记录</button>
-      <button className="history-button import-button" type="button" disabled={disabled || !onImport} onClick={onImport}>导入信息</button>
+      <button ref={importButtonRef} title="导入信息 · Ctrl+K 快速记录" className="history-button import-button" type="button" disabled={disabled || !onImport} onClick={onImport}>导入信息</button>
       <button className="history-button save-version-button" type="button" disabled={disabled || saving} onClick={onSave}
         aria-label="保存待办版本" title="保存待办，可在历史中恢复">
         <span>{saving ? '保存中…' : '保存'}</span>

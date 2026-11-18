@@ -1,6 +1,7 @@
+import { chatPeriodForHour } from '../chatImport';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type FormEvent } from 'react';
-import { agendaConflicts, agendaForDate, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
+import { agendaLayout, agendaConflicts, agendaForDate, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
 import { memoPeriods, type MemoPeriod, type Task } from '../types';
@@ -42,17 +43,12 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
-  const occurrences = agendaForDate(agenda, date);
-  const hasContinuation = mode === 'hourly' && overnightAgendaForDate(agenda, date).length > 0;
-  const conflicts = agendaConflicts(agenda, date);
+  const occurrences = agendaForDate(agenda, date).filter(event => agendaLayout(event) === mode);
+  const hasContinuation = mode === 'hourly' && overnightAgendaForDate(agenda, date).some(event => agendaLayout(event) === mode);
+  const conflicts = mode === 'hourly' ? agendaConflicts({ ...agenda, events: agenda.events.filter(event => agendaLayout(event) === mode) }, date) : [];
   const draftSource = draft?.id ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
-  const groups = mode === 'hourly'
-    ? [
-      { key: 'hourly', label: '具体时间', events: occurrences.filter(event => event.startTime) },
-      ...memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => !event.startTime && event.period === period) })),
-    ]
-    : memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => event.period === period) }));
+  const groups = memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => event.period === period) }));
 
   useEffect(() => {
     if (!editEventId) return;
@@ -119,7 +115,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
   return <section className="agenda-panel" aria-label="当日日程">
     <header className="agenda-heading">
       <h3>日程</h3>
-      <button type="button" className="memo-schedule-button" onClick={() => setDraft({ text: '', date, period: 'morning', repeat: 'none' })}>新建日程</button>
+      <button type="button" className="memo-schedule-button" onClick={() => setDraft({ text: '', date, period: 'morning', startTime: mode === 'hourly' ? '09:00' : undefined, repeat: 'none' })}>新建日程</button>
     </header>
     {conflicts.length > 0 && <p className="agenda-status" role="status">有 {conflicts.length} 组日程时间重叠。</p>}
     {linkError && <p className="agenda-status" role="status">无法打开此网址。</p>}
@@ -127,28 +123,29 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
       <label className="agenda-title">日程内容<textarea rows={2} required value={draft.text} onChange={event => update({ text: event.target.value })} autoFocus /></label>
       <div className="agenda-fields">
         <label>日期<input type="date" required value={draft.date} onChange={event => update({ date: event.target.value })} /></label>
-        <label>时段<select value={draft.period} onChange={event => update({ period: event.target.value as MemoPeriod })}>
+        {mode === 'periods' && <label>时段<select value={draft.period} onChange={event => update({ period: event.target.value as MemoPeriod })}>
           {memoPeriods.map(period => <option value={period} key={period}>{periodNames[period]}</option>)}
-        </select></label>
-        <label>{draft.deadline ? '截止时间' : '开始时间'}<input type="time" value={draft.startTime ?? ''} onChange={event => update({
+        </select></label>}
+        {mode === 'hourly' && <><label>{draft.deadline ? '截止时间' : '开始时间'}<input type="time" required value={draft.startTime ?? ''} onChange={event => update({
           startTime: event.target.value || undefined,
+          period: chatPeriodForHour(Number(event.target.value.slice(0, 2))),
           ...(!event.target.value && { endTime: undefined, deadline: undefined, remindMinutes: undefined }),
         })} /></label>
         <label>结束时间<input type="time" value={draft.endTime ?? ''} disabled={!draft.startTime || draft.deadline}
-          onChange={event => update({ endTime: event.target.value || undefined })} /></label>
+          onChange={event => update({ endTime: event.target.value || undefined })} /></label></>}
         <label>重复<select value={draft.repeat ?? 'none'} onChange={event => update({ repeat: event.target.value as CalendarEvent['repeat'] })}>
           {Object.entries(repeatNames).map(([value, name]) => <option value={value} key={value}>{name}</option>)}
         </select></label>
-        <label>提醒<select value={draft.remindMinutes ?? ''} disabled={!draft.startTime} onChange={event => update({
+        {mode === 'hourly' && <label>提醒<select value={draft.remindMinutes ?? ''} disabled={!draft.startTime} onChange={event => update({
           remindMinutes: event.target.value === '' ? undefined : Number(event.target.value),
         })}>
           <option value="">关闭</option>
           {draft.remindMinutes !== undefined && !reminderOptions.includes(draft.remindMinutes) && <option value={draft.remindMinutes}>提前 {draft.remindMinutes} 分钟</option>}
           {reminderOptions.map(minutes => <option value={minutes} key={minutes}>{minutes ? `提前 ${minutes} 分钟` : '准时提醒'}</option>)}
-        </select></label>
+        </select></label>}
       </div>
-      <label className="agenda-deadline"><input type="checkbox" disabled={!draft.startTime} checked={draft.deadline ?? false}
-        onChange={event => update({ deadline: event.target.checked, endTime: undefined })} />标记为截止时间</label>
+      {mode === 'hourly' && <label className="agenda-deadline"><input type="checkbox" disabled={!draft.startTime} checked={draft.deadline ?? false}
+        onChange={event => update({ deadline: event.target.checked, endTime: undefined })} />标记为截止时间</label>}
       {draft.startTime && draft.endTime && draft.endTime < draft.startTime && <p className="agenda-status">此日程将于次日 {draft.endTime} 结束。</p>}
       {draft.startTime && draft.endTime === draft.startTime && <p className="agenda-status">开始和结束时间不能相同。</p>}
       {draftSource?.repeat && draftSource.repeat !== 'none' && <p className="agenda-status">编辑将应用于整项重复日程，包括之后的日期。</p>}

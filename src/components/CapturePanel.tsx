@@ -8,10 +8,9 @@ interface Props {
   open: boolean; today: string; contextDate?: string;
   onClose: () => void;
   onSave: (drafts: CaptureDraft[]) => Promise<number>;
-  onPreviewChange: (drafts: CaptureDraft[]) => void;
   onOpenImport: (seed: CaptureSeed) => void;
 }
-export function CapturePanel({ open, today, contextDate, onClose, onSave, onPreviewChange, onOpenImport }: Props) {
+export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpenImport }: Props) {
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<CaptureDraft[]>([]);
   const [batch, setBatch] = useState<'split' | 'one'>();
@@ -34,7 +33,6 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onPrev
     setText(value); setBatch(undefined); setMessage('');
     setDrafts(value.trim() ? parse(value) : []);
   };
-  useEffect(() => { onPreviewChange(open && !choose && !long ? drafts : []); }, [open, choose, long, drafts, onPreviewChange]);
   useEffect(() => { if (open && !text.trim()) reference.current = { today, contextDate }; }, [open]);
   useEffect(() => { if (open && !busy) field.current?.focus(); }, [open, busy]);
   useLayoutEffect(() => {
@@ -103,7 +101,7 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onPrev
         <button type="button" disabled={busy} onClick={() => setDrafts(current => current.filter((_, i) => i !== index))} aria-label={`移除预览 ${index + 1}`}>移除</button>
       </div>
       {draft.error && <p role="alert">{draft.error}</p>}
-      {draft.target === 'agenda' && !draft.startTime && <small>未指定具体时间，保存后放入待安排清单。</small>}
+      {draft.target === 'agenda' && !draft.startTime && <small>未指定具体时间，保存后显示在早上／下午／晚上的对应时段。</small>}
       {draft.startTime && draft.endTime && draft.endTime < draft.startTime && <small>次日 {draft.endTime} 结束</small>}
     </div>)}</div>}
     <footer className="capture-footer"><div><button type="button" disabled={busy} onClick={() => picker.current?.click()}>图片 / 截图</button>

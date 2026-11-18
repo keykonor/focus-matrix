@@ -11,6 +11,7 @@ import { captureCommit, planCommit, type CaptureCommit } from './captureCommit';
 import type { CaptureDraft } from './captureModel';
 import type { PlanRequest } from './components/DayPlanner';
 import { TitleBar } from './components/TitleBar';
+import { ChatImportPanel } from './components/ChatImportPanel';
 import { CalendarPanel } from './components/CalendarPanel';
 import { defaultMemoSchedule, type DailyMemoSchedules, type MemoSchedule } from './memoSchedule';
 import { RecordsModal } from './components/RecordsModal';
@@ -24,7 +25,7 @@ import { changeMemo, localDateKey } from './calendarModel';
 import { useToday } from './hooks/useToday';
 import { changeTask, newTask } from './taskModel';
 import { changeDiary } from './diary';
-import { type ChatEntry, type ChatLayouts } from './chatImport';
+import { chatEntryFingerprint, type ChatEntry, type ChatLayouts } from './chatImport';
 import { EMPTY_AGENDA, importAgendaEntries, undoAgendaImport, dueReminders, type AgendaData } from './agenda';
 import { hasPendingImages } from './taskImages';
 import { cloudTasks, retainLocalSubtasks } from './subtasks';
@@ -48,7 +49,6 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const captureButton = useRef<HTMLButtonElement>(null);
-  const [capturePreviews, setCapturePreviews] = useState<CaptureDraft[]>([]);
   const [captureDate, setCaptureDate] = useState<string>();
   const [importSeed, setImportSeed] = useState<CaptureSeed>();
   const [savedRevision, setSavedRevision] = useState(0);
@@ -432,7 +432,7 @@ export default function App() {
   const captureToImport = (seed: CaptureSeed) => {
     if (!canEdit()) return;
     setImportSeed(seed); setCaptureOpen(false);
-    setSettings(current => ({ ...current, calendarOpen: true })); setImportOpen(true);
+    setImportOpen(true);
   };
   const importChat = async (entries: ChatEntry[], modes: ChatLayouts) => {
     if (!canEdit()) throw new Error('当前正在保存，请稍后重试。');
@@ -483,8 +483,8 @@ export default function App() {
     setAgenda(next); setTasks(dataRef.current.tasks); setTaskSaveRequest(value => value + 1);
     setSaveNotice('已关联到“重要不紧急”待办，可在四宫格调整象限');
   };
-  const openImport = () => { if (canEdit()) { setImportSeed(undefined); setCaptureOpen(false); setSettings(current => ({ ...current, calendarOpen: true })); setImportOpen(true); } };
-  const toggleCalendar = () => {if(canEdit()){setImportOpen(false);setSettings((current) => ({ ...current, calendarOpen: !current.calendarOpen }));}};
+  const openImport = () => { if (canEdit()) { if (!importOpen) setImportSeed(undefined); setSettings(current => ({ ...current, calendarOpen: true })); setCaptureOpen(false); setImportOpen(true); } };
+  const toggleCalendar = () => {if(canEdit()){if (importOpen) { setImportOpen(false); if (!settings.calendarOpen) return; }setSettings((current) => ({ ...current, calendarOpen: !current.calendarOpen }));}};
   const openHistory = async () => { await flushSave(); setHistoryOpen(true); };
   const saveVersion = async () => {
     if (hasPendingImages()) throw new Error('图片正在保存，请稍候');
@@ -533,13 +533,13 @@ export default function App() {
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k' && canEdit()) {
-        event.preventDefault(); setCaptureOpen(true);
+        event.preventDefault(); if (!importOpen) setImportSeed(undefined); setImportOpen(true); setCaptureOpen(true);
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
       }
     };
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
-  }, [canEdit]);
+  }, [canEdit, importOpen]);
 
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
@@ -548,17 +548,26 @@ export default function App() {
     <div ref={interactionRoot} inert={interactionLocked} aria-disabled={interactionLocked} style={{ display: 'contents' }}
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
-    <TitleBar onSettings={() => setSettingsOpen(true)} captureButtonRef={captureButton}
-      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onCapture={() => { if (canEdit()) setCaptureOpen(value => !value); }} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
-    <CapturePanel open={captureOpen} today={today} contextDate={settings.calendarOpen ? captureDate ?? today : undefined}
-      onClose={() => {
-        setCaptureOpen(false);
-        captureButton.current?.focus();
-      }} onSave={saveCapture} onPreviewChange={setCapturePreviews} onOpenImport={captureToImport} />
-    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} capturePreviews={capturePreviews} onPlan={planDay} importSeed={importSeed} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen} onImportOpenChange={setImportOpen}
+    <TitleBar onSettings={() => setSettingsOpen(true)} importButtonRef={captureButton}
+      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
+    <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} aria-label="导入信息">
+      <header className="chat-import-heading">
+        <div><h2>导入信息</h2><nav className="import-modes" aria-label="导入方式">
+          <button type="button" className="chat-button" aria-pressed={!captureOpen} onClick={() => setCaptureOpen(false)}>图文与链接</button>
+          <button type="button" className="chat-button" aria-pressed={captureOpen} onClick={() => setCaptureOpen(true)}>快速记录</button>
+        </nav></div>
+        <button type="button" className="chat-button chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>← 返回{settings.calendarOpen ? '日历' : '四宫格'}</button>
+      </header>
+      <CapturePanel open={importOpen && captureOpen} today={today} contextDate={settings.calendarOpen ? captureDate ?? today : undefined}
+        onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />
+      {importOpen && <div hidden={captureOpen}><ChatImportPanel date={settings.calendarOpen ? captureDate ?? today : today} seed={importSeed}
+        memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set(agenda?.events.map(chatEntryFingerprint))}
+        onImport={importChat} onUndo={undoChat} /></div>}
+    </main>
+    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
-      }} onDiaryChange={updateDiary} onChange={updateMemo} onChatImport={importChat} onChatUndo={undoChat} /> : <main className="matrix" aria-label="艾森豪威尔任务矩阵">
+      }} onDiaryChange={updateDiary} onChange={updateMemo} /> : !importOpen && <main className="matrix" aria-label="艾森豪威尔任务矩阵">
       {quadrants.map((quadrant) => <Quadrant key={quadrant} quadrant={quadrant} tasks={tasks.filter((task) => task.quadrant === quadrant && (settings.showCompleted || !task.completed))} focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask} />)}
     </main>}
     {settingsOpen && <SettingsModal settings={settings} onChange={onSettingsChange} onClose={() => setSettingsOpen(false)} onRecords={() => {setSettingsOpen(false); void openHistory();}} onCloud={() => {setSettingsOpen(false); setCloudOpen(true);}} onImport={() => {setSettingsOpen(false); openImport();}} />}

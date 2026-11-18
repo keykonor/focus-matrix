@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { expandScheduleLinks } from '../scheduleLinks';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
 import { buildChatExtractionInput, previewChatEvents } from '../chatExtraction';
@@ -16,7 +17,6 @@ interface Props {
   existingFingerprints?: ReadonlySet<string>;
   onImport: (entries: ChatEntry[], modes: ChatLayouts) => Promise<number>;
   onUndo?: () => Promise<number>;
-  onBack: () => void;
 }
 
 type NativeDrop = { id?: string; text?: string };
@@ -46,7 +46,7 @@ function Screenshot({ file, index }: { file: File; index: number }) {
   </button> : null;
 }
 
-export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, onImport, onUndo, onBack }: Props) {
+export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
   const [reference, setReference] = useState(date);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
@@ -118,7 +118,8 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     setLayoutChoices({});
     setMessage(images.length ? '正在本机识别截图…' : '正在用本地千问提取关键事项…');
     try {
-      let source = text;
+      let source = await expandScheduleLinks(text, request.controller.signal);
+      if (!current()) return;
       const queued = imageQueue.current;
       if (queued.length) {
         const { readChatScreenshots } = await import('../chatOcr');
@@ -126,7 +127,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           if (active.current === request && mounted.current) setMessage('正在识别截图 ' + current + '/' + total + '…');
         }, request.controller.signal);
         if (!current()) return;
-        source = [text.trim(), ...recognized.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
+        source = [source.trim(), ...recognized.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
           .filter(Boolean).join('\n\n');
         if (source.length > 12_000) throw Error('本批文字和截图超过 12,000 字，请移除部分截图或缩短文字后重试。');
       }
@@ -256,19 +257,14 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
   const patch = (id: number, changes: Partial<Omit<PreviewRow, 'id'>>) => setPreview(current =>
     current.map(entry => entry.id === id ? { ...entry, ...changes } : entry));
 
-  return <main className="chat-import" aria-labelledby="chat-import-heading">
-    <header className="chat-import-heading">
-      <div><h2 id="chat-import-heading">从聊天导入</h2><p>提取聊天里的日程和截止时间，确认后写入日历。</p></div>
-      <button type="button" className="chat-button chat-back" onClick={onBack}><span aria-hidden="true">←</span> 返回日历</button>
-    </header>
-    <div className="chat-import-workspace">
+  return <div className="chat-import-workspace">
     <section ref={zone} className="chat-import-zone" aria-label="聊天导入区"
       onDragOver={event => event.preventDefault()}
       onDrop={event => {
         event.preventDefault();
         if (processing.current) return;
         if (event.dataTransfer.files.length) addImages(Array.from(event.dataTransfer.files));
-        else addText(event.dataTransfer.getData('text/plain'));
+        else addText(event.dataTransfer.getData('text/plain') || event.dataTransfer.getData('text/uri-list').split(/\r?\n/).filter(line => !line.startsWith('#')).join('\n'));
       }}
       onPaste={event => {
         if (processing.current) return;
@@ -284,7 +280,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         <h3><label htmlFor="chat-source">聊天内容</label></h3>
         <span className="chat-local">本机提取</span>
       </div>
-      <p className="chat-help" id="chat-source-help">粘贴聊天文字，或拖入、粘贴最多 {chatImageLimits.count} 张截图。按 Enter 提取，Shift+Enter 换行。</p>
+      <p className="chat-help" id="chat-source-help">粘贴文字或聊天记录。公开网页链接独占一行，点击提取时读取正文。也可拖入或粘贴最多 {chatImageLimits.count} 张截图。按 Enter 提取，Shift+Enter 换行。</p>
       <details className="chat-help">
         <summary>配置本机识别</summary>
         <p>已安装离线版可直接提取。首次使用标准版，请先安装并启动 Ollama，再按需下载模型。</p>
@@ -434,6 +430,5 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         }}>确认导入 {ready.length} 条</button>}
       </div>
     </section>
-    </div>
-  </main>;
+    </div>;
 }

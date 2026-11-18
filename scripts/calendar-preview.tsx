@@ -44,6 +44,7 @@ const interactionCheck = {
 Object.assign(window, { interactionCheck });
 mockWindows('main');
 mockIPC(async (command, payload) => {
+  if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
   if (command === 'extract_chat_events') {
     interactionCheck.chatInputs.push(structuredClone(payload));
     if (paused.has(command)) await new Promise<void>((resolve, reject) => {

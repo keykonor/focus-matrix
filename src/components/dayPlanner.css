@@ -22,16 +22,8 @@
 .day-planner button:hover:not(:disabled) { border-color: var(--planner-accent); }
 .day-planner button:disabled { cursor: default; }
 .day-planner :is(button, input, summary):focus-visible { outline: 2px solid var(--planner-accent); outline-offset: 2px; }
-.planner-workspace { display: grid; grid-template-columns: minmax(135px, .65fr) minmax(290px, 2fr); align-items: start; gap: 16px; margin-top: 12px; }
-.planner-backlog { min-width: 0; }
-.planner-backlog h4 { margin: 0; font-size: 13px; }
-.planner-backlog h4 span { color: var(--planner-muted); font-weight: normal; padding-left: 5px; }
+.planner-workspace { margin-top: 12px; }
 .planner-hint { line-height: 1.6; margin: 7px 0 12px; }
-.planner-backlog ul { list-style: none; padding: 0; margin: 0; }
-.planner-backlog li { border-top: 1px solid var(--planner-line); padding: 10px 0; overflow-wrap: anywhere; }
-.planner-backlog li[draggable=true] { cursor: grab; }
-.planner-backlog li > p { margin: 4px 0 8px; line-height: 1.55; white-space: pre-wrap; }
-.planner-backlog .is-completed > p { text-decoration: line-through; color: var(--planner-muted); }
 .planner-event-actions { gap: 5px; }
 .planner-event-actions label { display: flex; gap: 3px; align-items: center; white-space: nowrap; }
 .planner-event-actions input { margin: 0; accent-color: var(--planner-accent); }
@@ -80,13 +72,7 @@
 .day-planner .planner-block.is-selected { outline: 2px solid var(--planner-accent); outline-offset: 1px; z-index: 2; }
 .planner-now { position: absolute; left: -40px; right: 0; border-top: 1px solid var(--planner-accent); z-index: 4; pointer-events: none; }
 .planner-now span { position: absolute; top: -7px; left: 0; color: var(--planner-accent); background: var(--planner-paper); font-size: 9px; line-height: 13px; padding-right: 2px; }
-@container (max-width: 590px) {
-  .planner-workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .planner-backlog ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; max-height: 220px; overflow: auto; }
-  .planner-backlog .planner-hint { margin-bottom: 6px; }
-}
 @container (max-width: 360px) {
-  .planner-backlog ul { grid-template-columns: minmax(0, 1fr); }
   .planner-proposal-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .planner-proposal-fields label:first-child { grid-column: 1 / -1; }
   .planner-column-headings, .planner-hour-row { grid-template-columns: 1fr 1fr; }

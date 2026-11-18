@@ -19,3 +19,7 @@
 .theme-warm-gray .capture-panel { background:#f7f5f0; }
 .theme-light .capture-panel { background:#fafcfd; }
 @media(max-width:600px) { .capture-panel{margin:0 10px 8px;padding:10px;max-height:55vh} .capture-heading>div{align-items:flex-start;flex-direction:column;gap:3px} .capture-footer{align-items:flex-end;gap:6px} .capture-footer>div{flex-wrap:wrap;gap:4px} }
+
+.chat-import .capture-panel { max-width:1020px; margin:0 auto; max-height:none; box-sizing:border-box; }
+.import-modes { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.import-modes [aria-pressed=true] { font-weight:650; background:#e5f1e9; }
