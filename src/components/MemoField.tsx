@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { beginImageSave, endImageSave, imageIds, withTaskImages } from '../taskImages';
@@ -12,6 +12,7 @@ interface Props {
   label: string;
   text: string;
   attachments: string;
+  children?: ReactNode;
   onChange: (text: string) => void;
   onAttachmentsChange: (update: (current: string) => string) => void;
 }
@@ -20,7 +21,7 @@ type ImportedFile = TaskDocument & { kind?: string };
 type NativeDrop = { id?: string; text?: string };
 const fileTypes = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.rtf,.odt,.ods,.odp,.png,.jpg,.jpeg,.gif,.webp';
 
-export function MemoField({ period, label, text, attachments, onChange, onAttachmentsChange }: Props) {
+export function MemoField({ period, label, text, attachments, children, onChange, onAttachmentsChange }: Props) {
   const row = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -106,6 +107,7 @@ export function MemoField({ period, label, text, attachments, onChange, onAttach
         if (files.length) void addFiles(files);
       }} />
     </div>
+    {children}
     <textarea ref={field} id={`memo-field-${period}`} className="memo-text" data-period={period} rows={2} value={text}
       aria-label={`${label}备忘录`} placeholder={`写下${label}的安排…`}
       onChange={event => onChange(event.target.value)}

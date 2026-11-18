@@ -457,6 +457,16 @@ export default function App() {
     setSaveNotice(result.retained ? `已撤销 ${result.count} 条；${result.retained} 条已编辑或关联待办，已保留` : `已撤销 ${result.count} 条导入日程`);
     return result.count;
   });
+  const saveAgendaText = async (id: string, text: string) => {
+    const current = dataRef.current;
+    const agenda = current.agenda ?? EMPTY_AGENDA;
+    const event = agenda.events.find(item => item.id === id);
+    const value = text.trim();
+    if (!event || !value) throw new Error('请确认日程仍存在且内容不为空。');
+    if (event.text === value) return;
+    const updated = { ...event, text: value, updatedAt: new Date().toISOString() };
+    await commitAgenda({ ...current, agenda: { ...agenda, events: agenda.events.map(item => item.id === id ? updated : item) } });
+  };
   const changeAgenda = (next: AgendaData) => {
     if (!canEdit()) return;
     const current = dataRef.current;
@@ -564,7 +574,7 @@ export default function App() {
         memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set(agenda?.events.map(chatEntryFingerprint))}
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>
-    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onCreateAgendaTask={createAgendaTask} importOpen={importOpen}
+    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onSaveAgendaText={saveAgendaText} onCreateAgendaTask={createAgendaTask} importOpen={importOpen}
       schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
         if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
       }} onDiaryChange={updateDiary} onChange={updateMemo} /> : !importOpen && <main className="matrix" aria-label="艾森豪威尔任务矩阵">

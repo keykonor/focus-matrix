@@ -777,6 +777,9 @@ try {
     await reloadInteraction([], { calendarOpen: true });
     await wait("document.querySelector('.memo-text')?.value.includes('必须保留')");
     assert.equal(await evaluate("document.querySelector('.agenda-empty') === null"), true);
+    assert.equal(await evaluate("document.querySelector('.agenda-summary button')?.textContent"), '早上');
+    await evaluate("document.querySelector('.agenda-summary button').click()");
+    assert.equal(await evaluate("document.activeElement.dataset.period"), 'morning');
     await evaluate("document.querySelector('.import-button').click()");
     await wait("document.querySelector('#chat-source')");
     await evaluate("sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[{kind:'event', title:'小组讨论'}]}))");

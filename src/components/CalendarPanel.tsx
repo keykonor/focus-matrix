@@ -24,13 +24,14 @@ interface Props {
   agenda?: AgendaData;
   tasks?: Task[];
   onAgendaChange?: (next: AgendaData) => void;
+  onSaveAgendaText?: (id: string, text: string) => Promise<void>;
   onCreateAgendaTask?: (eventId: string) => void;
   importOpen?: boolean;
 }
 
 export function CalendarPanel({
   today, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
-  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onCreateAgendaTask, importOpen,
+  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onSaveAgendaText, onCreateAgendaTask, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
   const [editEventId, setEditEventId] = useState<string>();
@@ -55,8 +56,8 @@ export function CalendarPanel({
   const hasRecords = (date: string) => hasMemo(memos[date]) || Boolean(diaries[date]) ||
     Object.values(schedules?.[date]?.notes ?? {}).some(text => text.trim()) ||
     Object.values(schedules?.[date]?.attachments ?? {}).some(Boolean) || agendaForDate(agenda, date).length > 0;
-  const hasPeriodRecords = hasMemo(memos[selectedDate]) || memoPeriods.some(period => schedule.attachments?.[period]);
-  const hasHourlyRecords = memoHours.some(hour => schedule.notes[hour]?.trim() || schedule.attachments?.[`hour-${hour}`]);
+  const occupiedPeriods = memoPeriods.filter(period => memos[selectedDate]?.[period]?.trim() || schedule.attachments?.[period]);
+  const occupiedHours = memoHours.filter(hour => schedule.notes[hour]?.trim() || schedule.attachments?.[`hour-${hour}`]);
   const updateAttachments = (period: string, update: (current: string) => string) => onScheduleChange(selectedDate, current => {
     const attachments = { ...current.attachments };
     const next = update(attachments[period] ?? '');
@@ -133,9 +134,9 @@ export function CalendarPanel({
         </div>
       </section>}
       {onAgendaChange && <AgendaPanel key={selectedDate + schedule.mode} date={selectedDate} mode={schedule.mode} agenda={agenda} tasks={tasks}
-        hasMemoRecords={schedule.mode === 'hourly' ? hasHourlyRecords : hasPeriodRecords} hideList={schedule.mode === 'hourly'} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
+        occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
-      {schedule.mode === 'hourly' && <DayPlanner date={selectedDate} today={today} agenda={agenda} hours={schedule.hours}
+      {schedule.mode === 'hourly' && <DayPlanner key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onSaveText={onSaveAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
         onComplete={(id, completed) => {
           const occursToday = agendaForDate(agenda, selectedDate).some(event => event.id === id);
@@ -144,9 +145,9 @@ export function CalendarPanel({
         }}
         onDelete={onAgendaChange && (id => onAgendaChange({ ...agenda, events: agenda.events.filter(event => event.id !== id) }))}
         onEdit={setEditEventId} onCreateTask={onCreateAgendaTask}
-        renderMemo={hour => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
+        renderMemo={(hour, events) => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
           attachments={schedule.attachments?.[`hour-${hour}`] ?? ''} onAttachmentsChange={update => updateAttachments(`hour-${hour}`, update)}
-          onChange={text => onScheduleChange(selectedDate, current => ({ ...current, notes: { ...current.notes, [hour]: text } }))} />} />}
+          onChange={text => onScheduleChange(selectedDate, current => ({ ...current, notes: { ...current.notes, [hour]: text } }))}>{events}</MemoField>} />}
       {schedule.mode === 'periods' && memoPeriods.map(period => <div key={`${selectedDate}-${period}`}>
         <MemoField period={period} label={periodNames[period]} text={memos[selectedDate]?.[period] ?? ''}
           attachments={schedule.attachments?.[period] ?? ''}

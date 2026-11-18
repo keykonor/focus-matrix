@@ -8,6 +8,9 @@
 }
 .agenda-heading, .agenda-editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .agenda-heading h3 { margin: 0; font-size: 16px; }
+.agenda-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.agenda-summary button { padding: 4px 8px; border: 1px solid #b7cfc0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.agenda-summary button:hover { background: rgba(255, 255, 255, .55); }
 .agenda-group h4 { margin: 13px 0 5px; color: #496b58; font-size: 12px; }
 .agenda-group ul { margin: 0; padding: 0; list-style: none; }
 .agenda-item { display: flex; align-items: flex-start; gap: 9px; padding: 9px 0; border-top: 1px solid #d2e0d7; }

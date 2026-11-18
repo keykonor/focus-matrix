@@ -2,6 +2,7 @@ import { chatPeriodForHour } from '../chatImport';
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type FormEvent } from 'react';
 import { agendaLayout, agendaConflicts, agendaForDate, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
+import { hourLabel } from '../memoSchedule';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
 import { memoPeriods, type MemoPeriod, type Task } from '../types';
@@ -17,10 +18,10 @@ interface Props {
   mode: 'periods' | 'hourly';
   agenda: AgendaData;
   tasks: Task[];
-  hasMemoRecords: boolean;
+  occupiedPeriods: MemoPeriod[];
+  occupiedHours: number[];
   onChange: (next: AgendaData) => void;
   onCreateTask?: (eventId: string) => void;
-  hideList?: boolean;
   editEventId?: string;
   onEditConsumed?: () => void;
 }
@@ -39,16 +40,38 @@ function AgendaText({ text, onLinkError }: { text: string; onLinkError: () => vo
   })}</>;
 }
 
-export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChange, onCreateTask, hideList, editEventId, onEditConsumed }: Props) {
+function agendaTimeLabel(event: CalendarEvent) {
+  return event.startTime
+      ? event.deadline ? event.startTime + ' 前' : event.endTime
+        ? event.startTime + '–' + (event.endTime < event.startTime ? '次日 ' : '') + event.endTime : event.startTime
+      : '';
+}
+
+export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupiedHours, onChange, onCreateTask, editEventId, onEditConsumed }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
   const occurrences = agendaForDate(agenda, date).filter(event => agendaLayout(event) === mode);
-  const hasContinuation = mode === 'hourly' && overnightAgendaForDate(agenda, date).some(event => agendaLayout(event) === mode);
+  const continuations = mode === 'hourly' ? overnightAgendaForDate(agenda, date).filter(event => agendaLayout(event) === mode) : [];
   const conflicts = mode === 'hourly' ? agendaConflicts({ ...agenda, events: agenda.events.filter(event => agendaLayout(event) === mode) }, date) : [];
   const draftSource = draft?.id ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
   const groups = memoPeriods.map(period => ({ key: period, label: periodNames[period], events: occurrences.filter(event => event.period === period) }));
+
+  const summary = new Map<string, string>();
+  if (mode === 'hourly') {
+    for (const hour of occupiedHours) summary.set(hourLabel(hour), `hour-${hour}`);
+    for (const event of occurrences) {
+      if (event.startTime) summary.set(agendaTimeLabel(event), `hour-${Number(event.startTime.slice(0, 2))}`);
+    }
+    for (const event of continuations) summary.set(`00:00–${event.endTime}（昨日延续）`, 'hour-0');
+  } else {
+    for (const group of groups) {
+      if (group.events.length || occupiedPeriods.includes(group.key)) summary.set(group.label, group.key);
+    }
+  }
+  const summaryEntries = [...summary];
+  if (mode === 'hourly') summaryEntries.sort(([a], [b]) => a.localeCompare(b));
 
   useEffect(() => {
     if (!editEventId) return;
@@ -81,10 +104,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
 
   const renderOccurrence = (event: AgendaOccurrence) => {
     const task = event.taskId ? taskById.get(event.taskId) : undefined;
-    const timeLabel = event.startTime
-      ? event.deadline ? event.startTime + ' 前' : event.endTime
-        ? event.startTime + '–' + (event.endTime < event.startTime ? '次日 ' : '') + event.endTime : event.startTime
-      : '';
+    const timeLabel = agendaTimeLabel(event);
     return <li className="agenda-item" key={event.id}>
       <input type="checkbox" aria-label={`完成日程：${event.text}`} checked={event.isCompleted}
         onChange={change => onChange(setAgendaCompletion(agenda, event.id, date, change.target.checked, new Date().toISOString()))} />
@@ -117,6 +137,11 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
       <h3>日程</h3>
       <button type="button" className="memo-schedule-button" onClick={() => setDraft({ text: '', date, period: 'morning', startTime: mode === 'hourly' ? '09:00' : undefined, repeat: 'none' })}>新建日程</button>
     </header>
+    {summaryEntries.length > 0 && <ul className="agenda-summary" aria-label="有安排的时段">
+      {summaryEntries.map(([label, field]) => <li key={label}>
+        <button type="button" onClick={() => document.getElementById(`memo-field-${field}`)?.focus()}>{label}</button>
+      </li>)}
+    </ul>}
     {conflicts.length > 0 && <p className="agenda-status" role="status">有 {conflicts.length} 组日程时间重叠。</p>}
     {linkError && <p className="agenda-status" role="status">无法打开此网址。</p>}
     {draft && <form className="agenda-editor" aria-label={draft.id ? '编辑日程' : '新建日程'} onSubmit={save}>
@@ -154,8 +179,8 @@ export function AgendaPanel({ date, mode, agenda, tasks, hasMemoRecords, onChang
         <button type="submit" className="agenda-save" disabled={!draft.text.trim() || Boolean(draft.startTime && draft.endTime === draft.startTime)}>保存日程</button>
       </div>
     </form>}
-    {!occurrences.length && !hasContinuation && !draft && !hasMemoRecords && <p className="agenda-empty">当天暂无日程</p>}
-    {!hideList && groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
+    {!summaryEntries.length && !draft && <p className="agenda-empty">当天暂无日程</p>}
+    {mode === 'periods' && groups.filter(group => group.events.length > 0).map(group => <section className="agenda-group" key={group.key} aria-label={group.label}>
       <h4>{group.label}</h4><ul>{group.events.map(renderOccurrence)}</ul>
     </section>)}
   </section>;

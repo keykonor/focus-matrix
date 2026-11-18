@@ -175,6 +175,25 @@ try {
   await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.length===${eventCount+2}`);
   await click('.chat-back');
   const eventId=(await saved()).agenda.events.at(-1).id;
+  const summary = await evaluate("[...document.querySelectorAll('.agenda-summary button')].map(button => button.textContent)");
+  assert.deepEqual(summary, ['09:00', '14:00–15:00'], 'day box includes a saved hour note and a timed agenda');
+  await click('.agenda-summary li:last-child button');
+  await wait("document.activeElement.dataset.period === 'hour-14'");
+  assert.ok(await evaluate(`document.querySelector('[data-planner-hour="14"]').contains(document.querySelector('[data-event-id="${eventId}"]'))`));
+  await click('[data-event-id="'+eventId+'"]');
+  await type('.planner-selection textarea', '会内直接修改的安排');
+  const unedited = (await saved()).agenda.events.at(-1);
+  await evaluate("sessionStorage.setItem('history-check-store-fail','1')");
+  await click('.planner-save-text');
+  await wait("document.querySelector('.planner-selection [role=alert]')");
+  assert.equal(await evaluate("document.querySelector('.planner-selection textarea').value"),'会内直接修改的安排');
+  assert.deepEqual((await saved()).agenda.events.at(-1), unedited);
+  await click('.planner-save-text');
+  await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.find(event=>event.id===${JSON.stringify(eventId)}).text==='会内直接修改的安排'`);
+  assert.equal((await saved()).agenda.events.at(-1).startTime,'14:00');
+  assert.equal((await saved()).agenda.events.at(-1).endTime,'15:00');
+  check('Summary jumps to its hour; inline edits retry on failure and preserve exact times');
+
   await click('[data-event-id="'+eventId+'"]');
   await evaluate("document.querySelector('.planner-event-actions button').click()");
   await wait("document.querySelector('.planner-proposal')");
