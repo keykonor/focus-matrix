@@ -175,6 +175,12 @@ try {
   await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.length===${eventCount+2}`);
   await click('.chat-back');
   const eventId=(await saved()).agenda.events.at(-1).id;
+  assert.equal(await evaluate("[...document.querySelectorAll('.agenda-panel button')].some(button => button.textContent === '新建日程')"), false, 'agenda box has no create action');
+  assert.ok(await evaluate(`(() => {
+    const heading = document.querySelector('.agenda-heading h3').getBoundingClientRect();
+    const firstSlot = document.querySelector('.agenda-summary button').getBoundingClientRect();
+    return firstSlot.left >= heading.right && firstSlot.top < heading.bottom && firstSlot.bottom > heading.top;
+  })()`), 'schedule chips share the heading row');
   const summary = await evaluate("[...document.querySelectorAll('.agenda-summary button')].map(button => button.textContent)");
   assert.deepEqual(summary, ['09:00', '14:00–15:00'], 'day box includes a saved hour note and a timed agenda');
   await click('.agenda-summary li:last-child button');

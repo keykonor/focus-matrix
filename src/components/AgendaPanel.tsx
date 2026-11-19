@@ -27,7 +27,7 @@ interface Props {
   onEditConsumed?: () => void;
 }
 
-type Draft = Pick<CalendarEvent, 'text' | 'date' | 'period' | 'startTime' | 'endTime' | 'deadline' | 'repeat' | 'remindMinutes'> & { id?: string };
+type Draft = Pick<CalendarEvent, 'text' | 'date' | 'period' | 'startTime' | 'endTime' | 'deadline' | 'repeat' | 'remindMinutes' | 'id'>;
 
 function AgendaText({ text, onLinkError }: { text: string; onLinkError: () => void }) {
   const links = new Set(findTaskLinks(text).map(link => link.url));
@@ -55,7 +55,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
   const occurrences = agendaForDate(agenda, date);
   const continuations = overnightAgendaForDate(agenda, date).filter(event => agendaLayout(event) === 'hourly');
   const conflicts = mode === 'hourly' ? agendaConflicts({ ...agenda, events: agenda.events.filter(event => agendaLayout(event) === mode) }, date) : [];
-  const draftSource = draft?.id ? agenda.events.find(event => event.id === draft.id) : undefined;
+  const draftSource = draft ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
   const periodEvents = occurrences.filter(event => agendaLayout(event) === 'periods');
   const groups = memoPeriods.map(period => ({ key: period, label: periodNames[period], events: periodEvents.filter(event => event.period === period) }));
@@ -78,13 +78,13 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
     onEditConsumed?.();
   }, [editEventId, agenda, onEditConsumed]);
   useEffect(() => {
-    if (draft?.id && !draftSource) setDraft(undefined);
-  }, [draft?.id, draftSource]);
+    if (draft && !draftSource) setDraft(undefined);
+  }, [draft, draftSource]);
 
   const update = (patch: Partial<Draft>) => setDraft(current => current && { ...current, ...patch });
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!draft || !draft.text.trim() || !isDateKey(draft.date) || (draft.id && !draftSource)) return;
+    if (!draft || !draftSource || !draft.text.trim() || !isDateKey(draft.date)) return;
     const { id, text, date, period, startTime, endTime, deadline, repeat, remindMinutes } = draft;
     const now = new Date().toISOString();
     const fields = {
@@ -92,10 +92,8 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
       deadline: startTime ? deadline : undefined, repeat, remindMinutes: startTime ? remindMinutes : undefined,
     };
     if (startTime && fields.endTime === startTime) return;
-    const saved = draftSource
-      ? { ...draftSource, ...fields, updatedAt: now }
-      : { ...fields, id: crypto.randomUUID(), completed: false, createdAt: now, updatedAt: now };
-    const events = id ? agenda.events.map(item => item.id === id ? saved : item) : [...agenda.events, saved];
+    const saved = { ...draftSource, ...fields, updatedAt: now };
+    const events = agenda.events.map(item => item.id === id ? saved : item);
     onChange({ ...agenda, events });
     setDraft(undefined);
   };
@@ -133,19 +131,18 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
   return <section className="agenda-panel" aria-label="当日日程">
     <header className="agenda-heading">
       <h3>日程</h3>
-      <button type="button" className="memo-schedule-button" onClick={() => setDraft({ text: '', date, period: 'morning', startTime: mode === 'hourly' ? '09:00' : undefined, repeat: 'none' })}>新建日程</button>
+      {hasSummary && <ul className="agenda-summary" aria-label="有安排的时段">
+        {periodSummary.map(({ key, label }) => <li key={key}>
+          <button type="button" onClick={() => onJump('periods', key)}>{label}</button>
+        </li>)}
+        {hourEntries.map(([label, field]) => <li key={label}>
+          <button type="button" onClick={() => onJump('hourly', field)}>{label}</button>
+        </li>)}
+      </ul>}
     </header>
-    {hasSummary && <ul className="agenda-summary" aria-label="有安排的时段">
-      {periodSummary.map(({ key, label }) => <li key={key}>
-        <button type="button" onClick={() => onJump('periods', key)}>{label}</button>
-      </li>)}
-      {hourEntries.map(([label, field]) => <li key={label}>
-        <button type="button" onClick={() => onJump('hourly', field)}>{label}</button>
-      </li>)}
-    </ul>}
     {conflicts.length > 0 && <p className="agenda-status" role="status">有 {conflicts.length} 组日程时间重叠。</p>}
     {linkError && <p className="agenda-status" role="status">无法打开此网址。</p>}
-    {draft && <form className="agenda-editor" aria-label={draft.id ? '编辑日程' : '新建日程'} onSubmit={save}>
+    {draft && <form className="agenda-editor" aria-label="编辑日程" onSubmit={save}>
       <label className="agenda-title">日程内容<textarea rows={2} required value={draft.text} onChange={event => update({ text: event.target.value })} autoFocus /></label>
       <div className="agenda-fields">
         <label>日期<input type="date" required value={draft.date} onChange={event => update({ date: event.target.value })} /></label>
