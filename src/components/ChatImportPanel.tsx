@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { parseCapture } from '../captureModel';
 import { expandScheduleLinks } from '../scheduleLinks';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
 import { buildChatExtractionInput, previewChatEvents } from '../chatExtraction';
-import { memoPeriods, type DailyMemos, type MemoPeriod } from '../types';
+import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
 import type { DailyMemoSchedules } from '../memoSchedule';
 import { chatImageLimits, unpackChatImages, validateChatImages } from '../chatImportImages';
 import './chatImport.css';
@@ -20,7 +21,7 @@ interface Props {
 }
 
 type NativeDrop = { id?: string; text?: string };
-type PreviewRow = ChatPreview & { id: number; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
+type PreviewRow = ChatPreview & { id: number; quadrant?: QuadrantType; includeAgenda?: boolean; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
 const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const layoutLabels: Record<ChatLayout, string> = { periods: '早上／下午／晚上', hourly: '24 小时' };
@@ -48,7 +49,7 @@ function Screenshot({ file, index }: { file: File; index: number }) {
 
 export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
-  const [reference, setReference] = useState(date);
+  const [reference, setReference] = useState(seed?.referenceDate ?? date);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -149,6 +150,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       if (!current()) return;
       const entries = previewChatEvents(output, source, reference);
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
+        quadrant: seed?.source && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
         date: entry.date ?? reference, period: entry.period ?? 'afternoon',
         suggestedDate: !entry.date, suggestedPeriod: !entry.period,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
@@ -245,14 +247,17 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       if (entry.selected) incomplete++;
       continue;
     }
-    const key = chatEntryFingerprint(confirmed);
+    confirmed.quadrant = entry.quadrant;
+    confirmed.includeAgenda = entry.includeAgenda;
+    if (seed?.source) confirmed.sourceText = [seed.source, confirmed.sourceText ?? entry.text].join('\n');
+    const key = entry.quadrant && !entry.includeAgenda ? 'task:' + confirmed.description : chatEntryFingerprint(confirmed);
     if (seen.has(key)) duplicate.add(entry.id);
     else if (entry.selected) {
       seen.add(key);
       ready.push(confirmed);
     }
   }
-  const plans = planChatLayouts(ready, schedules, memos);
+  const plans = planChatLayouts(ready.filter(entry => !entry.quadrant || entry.includeAgenda), schedules, memos);
   const defaultLayout = (plan: (typeof plans)[string]) => plan.existing ?? plan.suggested;
   const patch = (id: number, changes: Partial<Omit<PreviewRow, 'id'>>) => setPreview(current =>
     current.map(entry => entry.id === id ? { ...entry, ...changes } : entry));
@@ -328,7 +333,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       <ul>
         {preview.map((entry, index) => {
           const key = entry.date ?? '';
-          const plan = plans[key];
+          const plan = entry.quadrant && !entry.includeAgenda ? undefined : plans[key];
           const timeMode = entry.timeMode;
           const clock = entry.clockInput ?? (entry.hour === undefined ? '' : chatTimeLabel(entry.hour, entry.minute ?? 0));
           return <li key={entry.id}>
@@ -343,6 +348,10 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             {entry.suggestedDate ? '日期暂用参考日期。' : ''}{entry.suggestedPeriod ? '时段暂放下午。' : ''}
           </p>}
           <div className="chat-preview-fields">
+            <label>保存到 <select value={entry.quadrant ?? 'agenda'} onChange={event => patch(entry.id, { quadrant: quadrants.find(q => q === event.target.value), includeAgenda: false })}>
+              <option value="agenda">日程</option>{quadrants.map(q => <option key={q} value={q}>四宫格 · {quadrantNames[q]}</option>)}
+            </select></label>
+            {entry.quadrant && <label><input type="checkbox" checked={!!entry.includeAgenda} onChange={event => patch(entry.id, {includeAgenda:event.target.checked})} />同时加入日程</label>}
             <label>日期 <input type="date" value={entry.date ?? ''} onChange={event =>
               patch(entry.id, { date: event.target.value || undefined, suggestedDate: false })} /></label>
             <div className="chat-time-modes" role="group" aria-label="时段模式">
@@ -379,6 +388,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             <button type="button" className="chat-button chat-quiet" aria-label={'移除第 ' + (index + 1) + ' 条'} onClick={() =>
               setPreview(current => current.filter(item => item.id !== entry.id))}>移除</button>
           </div>
+          {seed?.source && <p className="chat-help">{seed.source} · 参考日期 {reference}{entry.date && entry.date < new Date().toLocaleDateString('sv-SE') ? ' · 日期已过，请核对' : ''}</p>}
           {entry.sourceText && <details className="chat-source-evidence">
             <summary>原文依据</summary><p>{entry.sourceText}</p>
           </details>}
@@ -423,7 +433,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             const count = await onImport(ready, modes);
             setPreview([]);
             setLayoutChoices({});
-            setMessage(count ? '已写入日历 ' + count + ' 条记录。' : '没有新增记录，相同事项已跳过。');
+            setMessage(count ? (ready.some(item => item.quadrant) ? '已写入 ' : '已写入日历 ') + count + ' 条记录。' : '没有新增记录，相同事项已跳过。');
           } catch (error) {
             setMessage(error instanceof Error ? error.message : '导入保存失败，请重试。');
           } finally { setBusy(false); }

@@ -13,6 +13,7 @@ export interface Task {
   id: string;
   text: string;
   completed: boolean;
+  completedAt?: string;
   createdAt: string;
   updatedAt: string;
   quadrant: QuadrantType;

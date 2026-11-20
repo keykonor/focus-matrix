@@ -1,6 +1,7 @@
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 interface Props {
+  navigation?: ReactNode;
   onSettings: () => void;
   today: string;
   calendarOpen: boolean;
@@ -12,7 +13,7 @@ interface Props {
   disabled?: boolean;
 }
 
-export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, saving, onImport, importButtonRef, disabled }: Props) {
+export function TitleBar({ navigation, onSettings, today, calendarOpen, onCalendar, onSave, saving, onImport, importButtonRef, disabled }: Props) {
   return <header className="title-bar">
     <div className="title-start">
       <button className="calendar-button" type="button" onClick={onCalendar} disabled={disabled}
@@ -23,7 +24,8 @@ export function TitleBar({ onSettings, today, calendarOpen, onCalendar, onSave, 
         </svg>
         <span>{calendarOpen ? '切到四宫格' : `${Number(today.slice(5, 7))}月${Number(today.slice(8))}日`}</span>
       </button>
-      <div className="brand">Focus Matrix</div>
+      <div className="brand">知序</div>
+      {navigation}
     </div>
     <div className="title-actions">
       <button ref={importButtonRef} title="导入信息 · Ctrl+K 快速记录" className="history-button import-button" type="button" disabled={disabled || !onImport} onClick={onImport}>导入信息</button>

@@ -6,11 +6,14 @@ import { beginImageSave, endImageSave, imageIds, visibleTaskText, withTaskImages
 import { TaskImage } from './TaskImage';
 import { TaskDocuments } from './TaskDocuments';
 import { taskDocuments, withDocuments, type TaskDocument } from '../taskDocuments';
+import { dateTargetAt, type BoardDateTarget } from '../boardPlacement';
 import { SubtasksEditor } from './SubtasksEditor';
 import { newSubtask } from '../subtasks';
 import type { AppSettings, QuadrantType, Task } from '../types';
 
 interface Props {
+  source?: string;
+  onPlace?: (id: string, target: BoardDateTarget) => void;
   task: Task;
   focus: boolean;
   fontSize: AppSettings['fontSize'];
@@ -20,7 +23,7 @@ interface Props {
   onMove: (id: string, quadrant: QuadrantType) => void;
 }
 
-export function TaskItem({ task, focus, fontSize, onChange, onDelete, onEnter, onMove }: Props) {
+export function TaskItem({ task, source, onPlace, focus, fontSize, onChange, onDelete, onEnter, onMove }: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const taskRef = useRef(task); taskRef.current = task;
   const imagePending = useRef(false);
@@ -98,21 +101,24 @@ export function TaskItem({ task, focus, fontSize, onChange, onDelete, onEnter, o
   }, []);
 
   return <div className={`task-item${task.completed ? ' is-complete' : ''}`} data-task-id={task.id}>
-    <span className="drag-handle" draggable={false} title="拖动到其他象限" aria-label="拖动任务"
+    <span className="drag-handle" draggable={false} title="拖到其他象限或右侧日程" aria-label="拖动任务"
       onPointerDown={event=>{dragStart.current={x:event.clientX,y:event.clientY};event.currentTarget.setPointerCapture(event.pointerId);}}
       onPointerUp={event=>{
         const start=dragStart.current;dragStart.current=null;
         if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)<6)return;
-        const section=document.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>('.quadrant');
+        const target = document.elementFromPoint(event.clientX,event.clientY);
+        const section=target?.closest<HTMLElement>('.quadrant');
         const quadrant=section?.dataset.quadrant as QuadrantType|undefined;
-        if(quadrant)onMove(task.id,quadrant);
+        if (quadrant) { onMove(task.id, quadrant); return; }
+        const date = dateTargetAt(target);
+        if (date) onPlace?.(task.id, date);
       }} onPointerCancel={()=>{dragStart.current=null;}}
       onDragStart={(event) => { event.dataTransfer.setData('text/task-id', task.id); event.dataTransfer.effectAllowed = 'move'; event.currentTarget.parentElement?.classList.add('is-dragging'); }}
       onDragEnd={(event) => event.currentTarget.parentElement?.classList.remove('is-dragging')}>⋮⋮</span>
     <input type="checkbox" checked={task.completed} onChange={(event) => onChange(task.id, { completed: event.target.checked })} aria-label={`完成 ${task.text || '任务'}`} />
     <div className="task-content" onDragOver={event => { if (!event.dataTransfer.types.includes('text/task-id')) event.preventDefault(); }}
       onDrop={event => {
-        if (event.dataTransfer.types.includes('text/task-id')) return;
+        if (event.dataTransfer.types.includes('text/task-id') || event.dataTransfer.types.includes('application/x-focus-matrix-plan')) return;
         event.preventDefault(); event.stopPropagation();
         const files = Array.from(event.dataTransfer.files);
         if (files.length) { void addImages(files); return; }
@@ -137,6 +143,7 @@ export function TaskItem({ task, focus, fontSize, onChange, onDelete, onEnter, o
       {imageError && <span role="alert" className="task-image-message">{imageError}</span>}
       {ids.map((id, index) => <TaskImage key={`${id}-${index}`} id={id} onRemove={() => updateText(visibleTaskText(taskRef.current.text), imageIds(taskRef.current.text).filter((_, i) => i !== index))} />)}
       {linkError && <span className="task-link-error" role="alert">无法打开链接，请检查默认浏览器设置。</span>}
+      {source && <details className="assistant-source"><summary>阅读来源</summary>{source}</details>}
       <TaskDocuments text={task.text} busy={addingImage}
         onRemove={index => updateText(text, ids, taskDocuments(task.text).filter((_, i) => i !== index), true)} />
       <SubtasksEditor focusId={subtaskFocus} items={task.subtasks ?? []} onChange={(subtasks, commit) => {

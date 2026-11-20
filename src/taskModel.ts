@@ -7,7 +7,13 @@ export function newTask(quadrant: QuadrantType): Task {
 }
 
 export function changeTask(task: Task, patch: Partial<Pick<Task, 'text' | 'completed' | 'quadrant' | 'subtasks'>>): Task {
-  return { ...task, ...patch, updatedAt: new Date().toISOString() };
+  const updatedAt = new Date().toISOString();
+  const next = { ...task, ...patch, updatedAt };
+  if (patch.completed !== undefined && patch.completed !== task.completed) {
+    if (patch.completed) next.completedAt = updatedAt;
+    else delete next.completedAt;
+  }
+  return next;
 }
 
 export function parseTasks(value: unknown): Task[] {

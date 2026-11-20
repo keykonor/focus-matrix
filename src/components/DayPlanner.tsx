@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } fr
 import { agendaLayout, agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { ALL_PLANNER_HOURS, movedEndTime, timeMinutes, visiblePlannerHours, type PlanRequest, type TimedItem } from '../dayPlanner';
+import { BoardEventHandle, type EventToQuadrant } from './BoardEventHandle';
 import { AgendaDeleteConfirmation } from './AgendaDeleteConfirmation';
 import './dayPlanner.css';
 
@@ -10,6 +11,7 @@ export type { PlanRequest } from '../dayPlanner';
 interface Props {
   date: string;
   today: string;
+  onPlaceEvent?: EventToQuadrant;
   agenda: AgendaData;
   hours: number[];
   renderMemo: (hour: number, events: ReactNode) => ReactNode;
@@ -27,7 +29,7 @@ const hourTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 const eventTime = (event: { startTime?: string; endTime?: string; deadline?: boolean }) => !event.startTime ? '待安排' :
   event.deadline ? `${event.startTime} 截止` : event.endTime ? `${event.startTime}—${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}` : `${event.startTime} 开始`;
 
-export function DayPlanner({ date, today, agenda, hours, renderMemo, onSaveText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
+export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMemo, onSaveText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
   const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [proposal, setProposal] = useState<Proposal>();
@@ -142,6 +144,7 @@ export function DayPlanner({ date, today, agenda, hours, renderMemo, onSaveText,
     const key = `${event.id}:${event.occurrenceDate}`;
     const time = event.occurrenceDate === date ? eventTime(event) : `昨日延续 · 至 ${event.endTime}`;
     return <div className="planner-event" key={key}>
+      {onPlaceEvent && <BoardEventHandle id={event.id} onMove={onPlaceEvent} />}
       <button type="button" className={`planner-block${event.isCompleted ? ' is-completed' : ''}`}
         draggable={!busy && !savingText} data-event-id={event.id} aria-expanded={selected === key}
         onDragStart={drag => startDrag(drag, event.id)} onClick={() => {

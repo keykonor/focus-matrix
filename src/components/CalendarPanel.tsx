@@ -5,6 +5,7 @@ import { setAgendaCompletion, agendaForDate, EMPTY_AGENDA, type AgendaData } fro
 import { defaultMemoSchedule, hourLabel, memoHours, type DailyMemoSchedules, type MemoSchedule } from '../memoSchedule';
 import { MemoField } from './MemoField';
 import { DayPlanner, type PlanRequest } from './DayPlanner';
+import type { EventToQuadrant } from './BoardEventHandle';
 import { AgendaPanel } from './AgendaPanel';
 
 const periodNames: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
@@ -13,6 +14,8 @@ const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'nu
 
 interface Props {
   today: string;
+  onPlaceEvent?: EventToQuadrant;
+  placed?: { date: string; mode: MemoSchedule['mode'] };
   onSelectedDateChange?: (date: string) => void;
   onPlan?: (request: PlanRequest) => Promise<void>;
   memos: DailyMemos;
@@ -30,7 +33,7 @@ interface Props {
 }
 
 export function CalendarPanel({
-  today, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
+  today, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
   agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onSaveAgendaText, onCreateAgendaTask, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
@@ -41,6 +44,12 @@ export function CalendarPanel({
   }, [jump, selectedDate]);
   useEffect(() => { onSelectedDateChange?.(selectedDate); }, [selectedDate, onSelectedDateChange]);
   const [month, setMonth] = useState(today.slice(0, 7));
+  useEffect(() => {
+    if (!placed) return;
+    setSelectedDate(placed.date);
+    setMonth(placed.date.slice(0, 7));
+    setJump({ ...placed, field: '' });
+  }, [placed]);
   const [editingSchedule, setEditingSchedule] = useState<{ date: string; mode: MemoSchedule['mode']; hours: number[] }>();
   const previousToday = useRef(today);
   useEffect(() => {
@@ -139,11 +148,11 @@ export function CalendarPanel({
           }}>应用</button>
         </div>
       </section>}
-      {onAgendaChange && <AgendaPanel key={selectedDate + mode} date={selectedDate} mode={mode} agenda={agenda} tasks={tasks}
+      {onAgendaChange && <AgendaPanel onPlaceEvent={onPlaceEvent} key={selectedDate + mode} date={selectedDate} mode={mode} agenda={agenda} tasks={tasks}
         occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
         onJump={(nextMode, field) => setJump({ date: selectedDate, mode: nextMode, field })}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
-      {mode === 'hourly' && <DayPlanner key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onSaveText={onSaveAgendaText}
+      {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onSaveText={onSaveAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
         onComplete={(id, completed) => {
           const occursToday = agendaForDate(agenda, selectedDate).some(event => event.id === id);
@@ -155,7 +164,7 @@ export function CalendarPanel({
         renderMemo={(hour, events) => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
           attachments={schedule.attachments?.[`hour-${hour}`] ?? ''} onAttachmentsChange={update => updateAttachments(`hour-${hour}`, update)}
           onChange={text => onScheduleChange(selectedDate, current => ({ ...current, notes: { ...current.notes, [hour]: text } }))}>{events}</MemoField>} />}
-      {mode === 'periods' && memoPeriods.map(period => <div key={`${selectedDate}-${period}`}>
+      {mode === 'periods' && memoPeriods.map(period => <div data-board-period={period} key={`${selectedDate}-${period}`}>
         <MemoField period={period} label={periodNames[period]} text={memos[selectedDate]?.[period] ?? ''}
           attachments={schedule.attachments?.[period] ?? ''}
           onAttachmentsChange={update => updateAttachments(period, update)}

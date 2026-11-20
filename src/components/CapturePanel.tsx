@@ -3,7 +3,7 @@ import { parseCapture, readyCapture, type CaptureDraft } from '../captureModel';
 import { quadrantNames, quadrants, type QuadrantType, type MemoPeriod } from '../types';
 import './capture.css';
 
-export interface CaptureSeed { text: string; files?: File[]; nativeId?: string }
+export interface CaptureSeed { text: string; referenceDate?: string; source?: string; files?: File[]; nativeId?: string }
 interface Props {
   open: boolean; today: string; contextDate?: string;
   onClose: () => void;

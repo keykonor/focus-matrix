@@ -57,7 +57,7 @@ public static class FocusMatrixUpdateWindow {
             uint processId; GetWindowThreadProcessId(window, out processId);
             if (processId == expectedProcessId) {
                 var title = new StringBuilder(256); GetWindowText(window, title, title.Capacity);
-                if (title.ToString() == "Focus Matrix") PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                if (title.ToString() == "Focus Matrix" || title.ToString() == "\u77e5\u5e8f \u00b7 \u4e2a\u4eba\u52a9\u624b") PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
             }
             return true;
         };

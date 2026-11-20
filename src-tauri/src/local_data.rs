@@ -97,9 +97,16 @@ fn validate(value: &Value) -> Result<(), String> {
     for key in ["settings", "dailyMemos", "dailyDiaries", "syncMarks"] {
         if object.contains_key(key) && !value[key].is_object() { return Err(format!("{key} 无法读取，停止写入")); }
     }
-    if let Some(diaries) = object.get("dailyDiaries") {
+    for diaries in ["dailyDiaries", "dailyReports"].iter().filter_map(|key| object.get(*key)) {
         for (date, text) in diaries.as_object().ok_or("日记数据无法读取，停止写入")? {
             if !crate::history::valid_date(date) || !text.is_string() { return Err("日记数据无法读取，停止写入".into()); }
+        }
+    }
+    if let Some(items) = object.get("readingExcerpts") {
+        for item in items.as_array().ok_or("阅读摘录格式错误")? {
+            if !crate::history::valid_date(item["date"].as_str().unwrap_or("")) || !item["text"].is_string() || !item["source"].is_string() {
+                return Err("阅读摘录格式错误".into());
+            }
         }
     }
     if let Some(schedules) = object.get("dailyMemoSchedules") {
@@ -124,7 +131,7 @@ fn commit(root: &Path, patch: Value) -> Result<(), String> {
     let before = current.clone();
     let updates = patch.as_object().ok_or("Invalid local patch")?;
     for (key, value) in updates {
-        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
+        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "dailyReports", "readingExcerpts", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
             return Err("Unsupported local data field".into());
         }
         if key == "settings" {

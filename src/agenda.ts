@@ -12,6 +12,7 @@ export interface CalendarEvent {
   deadline?: boolean;
   text: string;
   completed: boolean;
+  completedAt?: string;
   completedDates?: string[];
   createdAt: string;
   updatedAt: string;
@@ -23,6 +24,7 @@ export interface CalendarEvent {
 }
 
 export interface ImportBatch {
+  importedTasks?: { id: string; source: string; text: string }[];
   id: string;
   createdAt: string;
   eventIds: string[];
@@ -75,7 +77,7 @@ function isEvent(value: unknown): value is CalendarEvent {
   return nonempty(value.id) && validDate(value.date) && periods.includes(value.period as MemoPeriod) &&
     nonempty(value.text) && typeof value.completed === 'boolean' && validStamp(value.createdAt) && validStamp(value.updatedAt) &&
     optional(value.layout, layout => layout === 'periods' || layout === 'hourly') &&
-    optional(value.startTime, validTime) &&
+    optional(value.completedAt, validStamp) && optional(value.startTime, validTime) &&
     optional(value.endTime, time => validTime(time) && value.startTime !== undefined && time !== value.startTime) &&
     optional(value.deadline, deadline => typeof deadline === 'boolean' && (!deadline || (value.startTime !== undefined && value.endTime === undefined))) &&
     optional(value.taskId, nonempty) && optional(value.batchId, nonempty) &&
@@ -87,6 +89,7 @@ function isEvent(value: unknown): value is CalendarEvent {
 
 function isBatch(value: unknown): value is ImportBatch {
   return isRecord(value) && nonempty(value.id) && validStamp(value.createdAt) &&
+    optional(value.importedTasks, list => Array.isArray(list) && list.every(t => isRecord(t) && nonempty(t.id) && nonempty(t.text) && typeof t.source === 'string')) &&
     uniqueList(value.eventIds, nonempty) && optional(value.undoneAt, validStamp);
 }
 
@@ -214,7 +217,7 @@ export function setAgendaCompletion(agenda: AgendaData, eventId: string, occurre
   if (!occurrence || occurrence.isCompleted === completed) return agenda;
   const events = agenda.events.map(event => {
     if (event.id !== eventId) return event;
-    if (!isRepeating(event)) return { ...event, completed, updatedAt: now };
+    if (!isRepeating(event)) return { ...event, completed, completedAt: completed ? now : undefined, updatedAt: now };
     const dates = event.completedDates ?? [];
     return { ...event, updatedAt: now, completedDates: completed ? [...dates, occurrenceDate].sort() : dates.filter(date => date !== occurrenceDate) };
   });

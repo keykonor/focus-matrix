@@ -6,6 +6,7 @@ import { hourLabel } from '../memoSchedule';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
 import { memoPeriods, type MemoPeriod, type Task } from '../types';
+import { BoardEventHandle, type EventToQuadrant } from './BoardEventHandle';
 import { AgendaDeleteConfirmation } from './AgendaDeleteConfirmation';
 import '../agenda.css';
 
@@ -15,6 +16,7 @@ const repeatNames = { none: '不重复', daily: '每天', weekly: '每周' };
 
 interface Props {
   date: string;
+  onPlaceEvent?: EventToQuadrant;
   mode: 'periods' | 'hourly';
   agenda: AgendaData;
   tasks: Task[];
@@ -48,7 +50,7 @@ function agendaTimeLabel(event: CalendarEvent) {
       : '';
 }
 
-export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupiedHours, onChange, onJump, onCreateTask, editEventId, onEditConsumed }: Props) {
+export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedPeriods, occupiedHours, onChange, onJump, onCreateTask, editEventId, onEditConsumed }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
@@ -102,6 +104,7 @@ export function AgendaPanel({ date, mode, agenda, tasks, occupiedPeriods, occupi
     const task = event.taskId ? taskById.get(event.taskId) : undefined;
     const timeLabel = agendaTimeLabel(event);
     return <li className="agenda-item" key={event.id}>
+      {onPlaceEvent && <BoardEventHandle id={event.id} onMove={onPlaceEvent} />}
       <input type="checkbox" aria-label={`完成日程：${event.text}`} checked={event.isCompleted}
         onChange={change => onChange(setAgendaCompletion(agenda, event.id, date, change.target.checked, new Date().toISOString()))} />
       <div className="agenda-item-body">

@@ -12,6 +12,8 @@ interface ChatLayoutPlan {
 }
 
 export interface ChatEntry {
+  includeAgenda?: boolean;
+  quadrant?: import('./types').QuadrantType;
   date: string;
   period: MemoPeriod;
   hour?: number;

@@ -39,11 +39,21 @@ const interactionCheck = {
   linkOpens: [] as string[],
   cancelledChatRequests: [] as string[],
   chatInputs: [] as unknown[],
+  readerQuestions: [] as unknown[],
   notifications: [] as unknown[],
 };
 Object.assign(window, { interactionCheck });
 mockWindows('main');
 mockIPC(async (command, payload) => {
+  if (command === 'read_reader_library') {
+    if (sessionStorage.getItem('reader-check-offline')) throw Error('Simulated disconnected reader directory');
+    return { directory: 'isolated-reader', issues: JSON.parse(sessionStorage.getItem('reader-check-issues') ?? '[]') };
+  }
+  if (command === 'ask_reader') {
+    interactionCheck.readerQuestions.push(structuredClone(payload));
+    if (sessionStorage.getItem('reader-check-model-fail')) throw Error('Simulated model unavailable');
+    return '评审会在 K317 会议室。';
+  }
   if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
   if (command === 'extract_chat_events') {
     interactionCheck.chatInputs.push(structuredClone(payload));

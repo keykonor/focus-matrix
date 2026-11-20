@@ -11,6 +11,8 @@ pub struct HistoryState(Mutex<Option<String>>);
 #[serde(rename_all = "camelCase")]
 pub struct SavedTask {
     id: String, text: String, completed: bool, created_at: String, updated_at: String, quadrant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_subtasks")]
     subtasks: Option<Vec<SavedSubtask>>,
 }
@@ -242,7 +244,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap(); root
     }
     fn content(text: &str) -> Content {
-        Content { tasks: vec![SavedTask { id: "one".into(), text: text.into(), completed: false, created_at: "original".into(), updated_at: "original".into(), quadrant: "important-urgent".into(), subtasks: None }], daily_memos: BTreeMap::from([("2026-10-03".into(), SavedMemo { evening: "晚间记录".into(), ..Default::default() })]), daily_diaries: BTreeMap::new(), daily_memo_schedules: BTreeMap::new(), agenda: None }
+        Content { tasks: vec![SavedTask { id: "one".into(), text: text.into(), completed: false, created_at: "original".into(), updated_at: "original".into(), quadrant: "important-urgent".into(), completed_at: None, subtasks: None }], daily_memos: BTreeMap::from([("2026-10-03".into(), SavedMemo { evening: "晚间记录".into(), ..Default::default() })]), daily_diaries: BTreeMap::new(), daily_memo_schedules: BTreeMap::new(), agenda: None }
     }
     #[test]
     fn previous_current_manual_and_restore_versions_are_durable() {
@@ -295,6 +297,14 @@ mod tests {
         assert!(save(&root, &mut None, content("新内容"), Reason::Automatic).is_err());
         assert_eq!(fs::read(root.join("focus-matrix.json")).unwrap(), original);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn completion_time_survives_history_round_trip() {
+        let mut raw = serde_json::to_value(content("done")).unwrap();
+        raw["tasks"][0]["completed"] = serde_json::json!(true);
+        raw["tasks"][0]["completedAt"] = serde_json::json!("2026-11-20T03:15:00.000Z");
+        let parsed: Content = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), raw);
     }
     #[test]
     fn subtasks_survive_history_and_invalid_children_are_rejected() {

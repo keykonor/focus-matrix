@@ -4,6 +4,11 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
+import { AssistantReader } from './components/AssistantReader';
+import { AssistantDay } from './components/AssistantDay';
+import { dateTargetAt, placeBoardEvent, placeBoardTask, placementLabel, type BoardDateTarget } from './boardPlacement';
+import { assistantImport, undoAssistantImport } from './assistantImport';
+import './assistant.css';
 import { Quadrant } from './components/Quadrant';
 import { SettingsModal } from './components/SettingsModal';
 import { CapturePanel, type CaptureSeed } from './components/CapturePanel';
@@ -26,7 +31,7 @@ import { useToday } from './hooks/useToday';
 import { changeTask, newTask } from './taskModel';
 import { changeDiary } from './diary';
 import { chatEntryFingerprint, type ChatEntry, type ChatLayouts } from './chatImport';
-import { EMPTY_AGENDA, importAgendaEntries, undoAgendaImport, dueReminders, type AgendaData } from './agenda';
+import { EMPTY_AGENDA, agendaLayout, dueReminders, type AgendaData } from './agenda';
 import { hasPendingImages } from './taskImages';
 import { cloudTasks, retainLocalSubtasks } from './subtasks';
 import { openDataStore, saveData, type AppData, type LocalDataStore } from './storage';
@@ -46,6 +51,15 @@ export default function App() {
   const [dailyDiaries, setDailyDiaries] = useState<Record<string,string>>({});
   const [dailyMemoSchedules, setDailyMemoSchedules] = useState<DailyMemoSchedules>();
   const [agenda, setAgenda] = useState<AgendaData>();
+  const [section, setSection] = useState<'today'|'reader'|'plan'|'report'>('today');
+  const [dayDate, setDayDate] = useState<string>();
+  const [calendarOnly, setCalendarOnly] = useState(false);
+  const [placed, setPlaced] = useState<{ date: string; mode: MemoSchedule['mode'] }>();
+  const [readerOpened, setReaderOpened] = useState(false);
+  const readerReturn = useRef<'today' | 'plan' | 'report'>('today');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [dailyReports, setDailyReports] = useState<AppData['dailyReports']>();
+  const [readingExcerpts, setReadingExcerpts] = useState<AppData['readingExcerpts']>();
   const [importOpen, setImportOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const captureButton = useRef<HTMLButtonElement>(null);
@@ -72,7 +86,7 @@ export default function App() {
   const storeRef = useRef<LocalDataStore | null>(null);
   const updatingRef = useRef(false);
   const rolloverGuard = useRef<string | null>(null);
-  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
+  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closingRef = useRef(false);
@@ -91,7 +105,7 @@ export default function App() {
   const protectInteraction = (event: SyntheticEvent) => {
     if (!canEdit()) { event.preventDefault(); event.stopPropagation(); }
   };
-  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
+  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
 
   const flushSave = useCallback(async (forUpdate = false, commitTasks = true) => {
     if (restoringRef.current || (updatingRef.current && !forUpdate)) return false;
@@ -173,7 +187,7 @@ export default function App() {
       ...current.agenda,
       events: current.agenda.events.map(event => {
         const completed = event.taskId && (!event.repeat || event.repeat === 'none') ? completionChanges.get(event.taskId) : undefined;
-        return completed === undefined || completed === event.completed ? event : { ...event, completed, updatedAt: new Date().toISOString() };
+        return completed === undefined || completed === event.completed ? event : { ...event, completed, completedAt: undefined, updatedAt: new Date().toISOString() };
       }),
     } : current.agenda;
     const next={...current,...merged.content,agenda:nextAgenda,syncMarks:delivery.snapshot.marks};
@@ -196,7 +210,7 @@ export default function App() {
       setTasks(data.tasks);
       setSettings(data.settings);
       setDailyMemos(data.dailyMemos);
-      setDailyDiaries(data.dailyDiaries ?? {});
+      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setReadingExcerpts(data.readingExcerpts);
       setDailyMemoSchedules(data.dailyMemoSchedules);
       setAgenda(data.agenda);
       setSyncMarks(data.syncMarks??{});
@@ -358,7 +372,7 @@ export default function App() {
     if(!canEdit())return;
     setTasks(current => current.map(task => task.id === id ? changeTask(task, patch) : task));
     if (patch.completed !== undefined) setAgenda(current => current ? { ...current, events: current.events.map(event =>
-      event.taskId === id && (!event.repeat || event.repeat === 'none') ? { ...event, completed: patch.completed!, updatedAt: new Date().toISOString() } : event) } : current);
+      event.taskId === id && (!event.repeat || event.repeat === 'none') ? { ...event, completed: patch.completed!, completedAt: patch.completed ? new Date().toISOString() : undefined, updatedAt: new Date().toISOString() } : event) } : current);
     if (patch.completed !== undefined || commit) setTaskSaveRequest(request => request + 1);
   };
   const deleteTask = (id: string) => {
@@ -390,7 +404,7 @@ export default function App() {
     try {
       await operation;
       dataRef.current = next;
-      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setSaveError(false);
+      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setSaveError(false);
     } catch (error) {
       setSaveError(true); logError('日程批次保存失败', error);
       throw new Error('写入失败，请检查本地存储后重试。');
@@ -434,28 +448,17 @@ export default function App() {
     setImportSeed(seed); setCaptureOpen(false);
     setImportOpen(true);
   };
-  const importChat = async (entries: ChatEntry[], modes: ChatLayouts) => {
-    if (!canEdit()) throw new Error('当前正在保存，请稍后重试。');
-    const current = dataRef.current;
-    const imported = importAgendaEntries(current.agenda ?? EMPTY_AGENDA, entries, new Date().toISOString(), () => crypto.randomUUID());
-    if (!imported.count) return 0;
-    let schedules = current.dailyMemoSchedules;
-    for (const [date, mode] of Object.entries(modes)) {
-      const before = schedules?.[date] ?? defaultMemoSchedule;
-      const hours = [...new Set([...before.hours, ...entries.filter(e => e.date === date && e.startTime).map(e => Number(e.startTime!.slice(0, 2)))])].sort((a, b) => a - b);
-      schedules = { ...schedules, [date]: { ...before, mode, hours } };
-    }
-    await commitAgenda({ ...current, agenda: imported.agenda, dailyMemoSchedules: schedules });
-    return imported.count;
-  };
+  const importChat = (entries: ChatEntry[], modes: ChatLayouts) => commitCaptureChange((current, baseline) =>
+    assistantImport(current, baseline, entries, modes, new Date().toISOString(), () => crypto.randomUUID()));
   const latestBatch = agenda?.batches.filter(batch => !batch.undoneAt).at(-1);
   const undoChat = latestBatch && (async () => {
-    if (!canEdit()) throw new Error('当前正在保存，请稍后重试。');
-    const current = dataRef.current;
-    const result = undoAgendaImport(current.agenda ?? EMPTY_AGENDA, latestBatch.id, new Date().toISOString());
-    await commitAgenda({ ...current, agenda: result.agenda });
-    setSaveNotice(result.retained ? `已撤销 ${result.count} 条；${result.retained} 条已编辑或关联待办，已保留` : `已撤销 ${result.count} 条导入日程`);
-    return result.count;
+    let count = 0;
+    await commitCaptureChange((current, baseline) => {
+      const result = undoAssistantImport(current, baseline, latestBatch.id, new Date().toISOString());
+      count = current.tasks.length - result.visible.tasks.length + (current.agenda?.events.length ?? 0) - (result.visible.agenda?.events.length ?? 0);
+      return result;
+    });
+    return count;
   });
   const saveAgendaText = async (id: string, text: string) => {
     const current = dataRef.current;
@@ -487,14 +490,19 @@ export default function App() {
     const current = dataRef.current;
     const event = current.agenda?.events.find(item => item.id === eventId);
     if (!event || event.taskId) return;
-    const task = { ...newTask('important-not-urgent'), text: event.text, completed: event.completed };
+    const task = { ...newTask('important-not-urgent'), text: event.text, completed: event.completed, completedAt: event.completedAt };
     const next = { ...current.agenda!, events: current.agenda!.events.map(item => item.id === eventId ? { ...item, taskId: task.id, updatedAt: new Date().toISOString() } : item) };
     dataRef.current = { ...current, agenda: next, tasks: [...current.tasks, task] };
     setAgenda(next); setTasks(dataRef.current.tasks); setTaskSaveRequest(value => value + 1);
     setSaveNotice('已关联到“重要不紧急”待办，可在四宫格调整象限');
   };
-  const openImport = () => { if (canEdit()) { if (!importOpen) setImportSeed(undefined); setSettings(current => ({ ...current, calendarOpen: true })); setCaptureOpen(false); setImportOpen(true); } };
-  const toggleCalendar = () => {if(canEdit()){if (importOpen) { setImportOpen(false); if (!settings.calendarOpen) return; }setSettings((current) => ({ ...current, calendarOpen: !current.calendarOpen }));}};
+  const openImport = () => { if (canEdit()) { if (!importOpen) setImportSeed(undefined); setCaptureOpen(false); setImportOpen(true); } };
+  const toggleCalendar = () => {
+    if (!canEdit()) return;
+    setImportOpen(false);
+    setSection('today');
+    setCalendarOnly(value => section === 'today' ? !value : true);
+  };
   const openHistory = async () => { await flushSave(); setHistoryOpen(true); };
   const saveVersion = async () => {
     if (hasPendingImages()) throw new Error('图片正在保存，请稍候');
@@ -551,6 +559,67 @@ export default function App() {
     return () => document.removeEventListener('keydown', shortcut);
   }, [canEdit, importOpen]);
 
+  const go = (view: 'today' | 'plan' | 'report') => {
+    if (!canEdit()) return;
+    setImportOpen(false);
+    setSection(view);
+    if (view === 'today') setCalendarOnly(false);
+    else setDayDate(captureDate);
+  };
+  const toggleReader = () => {
+    if (!canEdit()) return;
+    setImportOpen(false);
+    if (section === 'reader') setSection(readerReturn.current);
+    else {
+      readerReturn.current = section;
+      setReaderOpened(true);
+      setSection('reader');
+    }
+  };
+  useEffect(() => {
+    if (section !== 'reader') return;
+    const back = (event: KeyboardEvent) => {
+      if (!canEdit() || !['Escape', 'BrowserBack'].includes(event.key) && !(event.altKey && event.key === 'ArrowLeft')) return;
+      event.preventDefault();
+      if (importOpen) setImportOpen(false);
+      else setSection(readerReturn.current);
+    };
+    document.addEventListener('keydown', back);
+    return () => document.removeEventListener('keydown', back);
+  }, [section, importOpen, canEdit]);
+  const extractSelection = (text: string, date: string, source?: string) => {
+    captureToImport({ text, referenceDate: date, source });
+  };
+  const saveExcerpt = async (text: string, _date: string, source: string) => {
+    try {
+      const current = dataRef.current;
+      const rows = current.readingExcerpts ?? [];
+      if (!rows.some(row => row.date === today && row.text === text && row.source === source))
+        await commitAgenda({ ...current, readingExcerpts: [...rows, { date: today, text, source }] });
+      setSaveNotice('已加入今日阅读摘录');
+    } catch { throw Error('摘录未保存，请重试'); }
+  };
+  const toggleFullscreen = async () => {
+    try {
+      const next = !(await windowHandle.isFullscreen());
+      await windowHandle.setFullscreen(next); setFullscreen(next);
+    } catch { setSaveNotice('无法切换全屏，请使用窗口最大化按钮'); }
+  };
+  const onPlaceTask = async (id: string, target: BoardDateTarget) => {
+    try {
+      await commitCaptureChange((current, baseline) => placeBoardTask(current, baseline, id, target, new Date().toISOString(), () => crypto.randomUUID()));
+      const event = dataRef.current.agenda?.events.find(item => item.taskId === id && item.date === target.date);
+      if (event) setPlaced({ date: target.date, mode: agendaLayout(event) });
+      setSaveNotice('任务已安排到 ' + placementLabel(target));
+    } catch (error) { setSaveNotice(error instanceof Error ? error.message : '日程未保存，请重试。'); }
+  };
+  const onPlaceEvent = async (id: string, quadrant: QuadrantType) => {
+    try {
+      await commitCaptureChange((current, baseline) => placeBoardEvent(current, baseline, id, quadrant, new Date().toISOString(), () => crypto.randomUUID()));
+      setSaveNotice('已更新四宫格中的关联任务');
+    } catch (error) { setSaveNotice(error instanceof Error ? error.message : '关联任务未保存，请重试。'); }
+  };
+  const sources = new Map(agenda?.batches.flatMap(batch => batch.importedTasks?.map(item => [item.id, item.source] as const) ?? []));
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
     {updating && <div className="save-error" role="status">正在保存当前完整版本并准备更新，请稍候…</div>}
@@ -558,28 +627,59 @@ export default function App() {
     <div ref={interactionRoot} inert={interactionLocked} aria-disabled={interactionLocked} style={{ display: 'contents' }}
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
+    <div className="assistant-frame"><div className="assistant-surface">
     <TitleBar onSettings={() => setSettingsOpen(true)} importButtonRef={captureButton}
-      today={today} calendarOpen={settings.calendarOpen} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked} />
+      today={today} calendarOpen={section === 'today' && calendarOnly} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
+      navigation={<nav className="assistant-navigation" aria-label="工作区">
+        <button className="assistant-reading-entry" type="button" aria-pressed={section === 'reader'} onClick={toggleReader}>AI 阅读</button>
+        {section === 'reader' ? <button type="button" onClick={toggleReader}>← 返回</button> :
+          <>{section !== 'today' && <button type="button" onClick={() => go('today')}>← 首页</button>}
+          <button type="button" aria-pressed={section === 'plan'} onClick={() => go('plan')}>规划</button>
+          <button type="button" aria-pressed={section === 'report'} onClick={() => go('report')}>日报</button></>}
+        <button type="button" onClick={() => void toggleFullscreen()}>{fullscreen ? '退出全屏' : '全屏'}</button>
+      </nav>} />
     <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} aria-label="导入信息">
       <header className="chat-import-heading">
         <div><h2>导入信息</h2><nav className="import-modes" aria-label="导入方式">
           <button type="button" className="chat-button" aria-pressed={!captureOpen} onClick={() => setCaptureOpen(false)}>图文与链接</button>
           <button type="button" className="chat-button" aria-pressed={captureOpen} onClick={() => setCaptureOpen(true)}>快速记录</button>
         </nav></div>
-        <button type="button" className="chat-button chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>← 返回{settings.calendarOpen ? '日历' : '四宫格'}</button>
+        <button type="button" className="chat-button chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>← 返回{section === 'reader' ? '阅读' : '首页'}</button>
       </header>
-      <CapturePanel open={importOpen && captureOpen} today={today} contextDate={settings.calendarOpen ? captureDate ?? today : undefined}
+      <CapturePanel open={importOpen && captureOpen} today={today} contextDate={calendarOnly ? captureDate ?? today : undefined}
         onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />
-      {importOpen && <div hidden={captureOpen}><ChatImportPanel date={settings.calendarOpen ? captureDate ?? today : today} seed={importSeed}
-        memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set(agenda?.events.map(chatEntryFingerprint))}
+      {importOpen && <div hidden={captureOpen}><ChatImportPanel date={captureDate ?? today} seed={importSeed}
+        memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())])}
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>
-    {settings.calendarOpen ? <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries} agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onSaveAgendaText={saveAgendaText} onCreateAgendaTask={createAgendaTask} importOpen={importOpen}
-      schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
-        if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
-      }} onDiaryChange={updateDiary} onChange={updateMemo} /> : !importOpen && <main className="matrix" aria-label="艾森豪威尔任务矩阵">
-      {quadrants.map((quadrant) => <Quadrant key={quadrant} quadrant={quadrant} tasks={tasks.filter((task) => task.quadrant === quadrant && (settings.showCompleted || !task.completed))} focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask} />)}
-    </main>}
+    {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
+    {!importOpen && (section === 'report' || section === 'plan') && <AssistantDay key={section} date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
+      agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} initialView={section} onDateChange={setDayDate} onPlan={planDay}
+      onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
+    <div className={'assistant-columns' + (calendarOnly ? ' calendar-only' : '')} hidden={section !== 'today' || importOpen}>
+      {!calendarOnly && <main className="matrix" aria-label="艾森豪威尔任务矩阵">
+        {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources}
+          tasks={tasks.filter(task => task.quadrant === quadrant && (settings.showCompleted || !task.completed))}
+          focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
+          onPlace={onPlaceTask} onPlaceEvent={onPlaceEvent} />)}
+      </main>}
+      <div className="assistant-dates" onDragOverCapture={event => {
+        if (event.dataTransfer.types.includes('text/task-id')) event.preventDefault();
+      }} onDropCapture={event => {
+        const id = event.dataTransfer.getData('text/task-id');
+        if (!id) return;
+        event.preventDefault(); event.stopPropagation();
+        const target = dateTargetAt(event.target instanceof Element ? event.target : null);
+        if (target) void onPlaceTask(id, target);
+      }}>
+        <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
+          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onSaveAgendaText={saveAgendaText} onCreateAgendaTask={createAgendaTask}
+          placed={placed} onPlaceEvent={calendarOnly ? undefined : onPlaceEvent} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
+            if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
+          }} onDiaryChange={updateDiary} onChange={updateMemo} />
+      </div>
+    </div>
+    </div></div>
     {settingsOpen && <SettingsModal settings={settings} onChange={onSettingsChange} onClose={() => setSettingsOpen(false)} onRecords={() => {setSettingsOpen(false); void openHistory();}} onCloud={() => {setSettingsOpen(false); setCloudOpen(true);}} onImport={() => {setSettingsOpen(false); openImport();}} />}
     {historyOpen && <RecordsModal records={completedTasks} onClose={() => setHistoryOpen(false)} onSaveVersion={saveVersion} onRestore={restoreVersion} />}
     {cloudOpen && <CloudShareModal status={cloud.status} busy={cloud.busy} onClose={() => setCloudOpen(false)} onSync={cloud.sync} onToggle={cloud.toggle} onEditing={cloud.editing} onRotate={cloud.rotate} />}

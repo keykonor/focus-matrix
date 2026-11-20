@@ -1,0 +1,163 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { excerptDate, excerptSource, issueLabel, questionContext, readerBlocks, searchBlocks, type ReaderIssue } from '../readerContent';
+import { importReaderFile, manualIssues, readLibrary, readerSetting, saveReaderSetting } from '../readerLibrary';
+import { ReaderMarkdown } from './ReaderMarkdown';
+import './assistantReader.css';
+
+export { loadReaderHomeSummary } from '../readerLibrary';
+interface ReaderActions {
+  onExtract: (text: string, date: string, source: string) => void;
+  onExcerpt?: (text: string, date: string, source: string) => void | Promise<void>;
+}
+
+function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue: ReaderIssue }) {
+  const blocks = useMemo(() => readerBlocks(issue.text), [issue.text]);
+  const [selection, setSelection] = useState({ text: '', line: 0 });
+  const [query, setQuery] = useState('');
+  const [hit, setHit] = useState(-1);
+  const matches = useMemo(() => searchBlocks(blocks, query), [blocks, query]);
+  const [question, setQuestion] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [asking, setAsking] = useState(false);
+  const article = useRef<HTMLElement>(null);
+  const alive = useRef(false);
+  const source = selection.text ? excerptSource(issue, blocks, selection.line) : '';
+  useLayoutEffect(() => {
+    alive.current = true;
+    const el = article.current!;
+    el.scrollTop = Number(readerSetting('scroll.' + issue.publicationId)) || 0;
+    return () => { alive.current = false; };
+  }, [issue.publicationId]);
+  function remember() {
+    const el = article.current!;
+    const maximum = el.scrollHeight - el.clientHeight;
+    saveReaderSetting('scroll.' + issue.publicationId, String(el.scrollTop));
+    saveReaderSetting('percent.' + issue.publicationId, String(maximum > 0 ? Math.round(100 * el.scrollTop / maximum) : 0));
+  }
+  function captureSelection() {
+    const selected = window.getSelection();
+    const range = selected?.rangeCount ? selected.getRangeAt(0) : null;
+    if (!range || !article.current?.contains(range.commonAncestorContainer)) return;
+    const node = range.startContainer;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+    const line = element?.closest('[data-reader-line]')?.getAttribute('data-reader-line');
+    setSelection({ text: selected!.toString().trim(), line: Number(line) || blocks[0]?.line || 1 });
+    setNotice('');
+  }
+  function jump(line: number) {
+    article.current?.querySelector('[data-reader-line="' + line + '"]')?.scrollIntoView({ block: 'start' });
+  }
+  function findNext(delta: number) {
+    if (!matches.length) return;
+    const next = hit < 0 ? (delta > 0 ? 0 : matches.length - 1) : (hit + delta + matches.length) % matches.length;
+    setHit(next);
+    jump(matches[next].line);
+  }
+  async function ask() {
+    if (!question.trim() || busy) return;
+    setBusy(true); setAnswer(''); setNotice('');
+    try {
+      const context = questionContext(blocks, question, selection.text);
+      const result = await invoke<string>('ask_reader', { question, context });
+      if (alive.current) setAnswer(result);
+    } catch (e) { if (alive.current) setNotice(String(e)); }
+    finally { if (alive.current) setBusy(false); }
+  }
+  return <div className="reader-work">
+    <div className="reader-tools">
+      <label>本期目录 <select aria-label="本期目录" value="" onChange={e => jump(Number(e.target.value))}><option value="">跳到章节</option>
+        {blocks.filter(b => b.level >= 1 && b.level <= 3).map(b => <option key={b.line} value={b.line}>{b.text}</option>)}</select></label>
+      <div className="reader-find">
+        <input type="search" aria-label="搜索本期正文" placeholder="搜索本期正文" value={query}
+          onChange={e => { setQuery(e.target.value); setHit(-1); }} onKeyDown={e => { if (e.key === 'Enter') findNext(e.shiftKey ? -1 : 1); }} />
+        {query && <><span aria-live="polite">{hit >= 0 ? (hit + 1) + '/' : ''}{matches.length} 段</span>
+          <button disabled={!matches.length} aria-label="上一处" onClick={() => findNext(-1)}>↑</button>
+          <button disabled={!matches.length} aria-label="下一处" onClick={() => findNext(1)}>↓</button></>}
+      </div>
+      <button onClick={() => setAsking(!asking)} aria-expanded={asking}>问本机模型</button>
+    </div>
+    <article aria-label="本期正文" ref={article} tabIndex={0} className="reader-body" onScroll={remember}
+      onMouseUp={captureSelection} onKeyUp={captureSelection} onTouchEnd={() => requestAnimationFrame(captureSelection)}>
+      <ReaderMarkdown blocks={blocks} onError={setNotice} />
+    </article>
+    {selection.text && <div className="reader-selection">
+      <span title={selection.text}>“{selection.text}”</span>
+      <button onClick={() => onExtract(selection.text, excerptDate(issue, blocks, selection.line), source)}>安排</button>
+      <button onClick={() => { setQuery(selection.text); setHit(-1); }}>查找选段</button>
+      {onExcerpt && <button onClick={async () => {
+        try { await onExcerpt(selection.text, issue.date, source); if (alive.current) setNotice('已加入个人日报摘录。'); }
+        catch (e) { if (alive.current) setNotice(String(e)); }
+      }}>加入日报</button>}
+    </div>}
+    {asking && <section className="reader-ask" aria-label="本机阅读问答">
+      <form onSubmit={e => { e.preventDefault(); void ask(); }}>
+        <input aria-label="阅读问题" placeholder={selection.text ? '围绕选中段落提问…' : '围绕本期内容提问…'} maxLength={2000} value={question} onChange={e => setQuestion(e.target.value)} />
+        <button disabled={busy || !question.trim()}>{busy ? '思考中…' : '提问'}</button>
+      </form>
+      {answer && <div className="reader-answer" aria-live="polite">{answer}</div>}
+    </section>}
+    {notice && <p className="reader-notice" role="status">{notice}</p>}
+  </div>;
+}
+
+export function AssistantReader({ onExtract, onExcerpt }: ReaderActions) {
+  const [published, setPublished] = useState<ReaderIssue[]>([]);
+  const [manual, setManual] = useState(manualIssues);
+  const [id, setId] = useState(() => readerSetting('current'));
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const [directory, setDirectory] = useState(() => readerSetting('directory'));
+  const filePicker = useRef<HTMLInputElement>(null);
+  const issues = [...published, ...manual.filter(m => !published.some(p => p.text === m.text))];
+  const current = issues.find(item => item.publicationId === id) ?? issues[0];
+  useEffect(() => {
+    let live = true;
+    setLoading(true); setMessage('');
+    readLibrary(directory).then(library => {
+      if (!live) return;
+      setPublished(library.issues);
+      saveReaderSetting('directory', directory);
+    }).catch(error => { if (live) setMessage('无法读取已发布刊期。' + String(error)); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [directory, revision]);
+  useEffect(() => {
+    if (current && !loading) saveReaderSetting('current', current.publicationId);
+  }, [current?.publicationId, loading]);
+  async function choose() {
+    try {
+      const path = await invoke<string | null>('choose_reader_directory');
+      if (path) { setDirectory(path); setRevision(v => v + 1); }
+    } catch (error) { setMessage(String(error)); }
+  }
+  const theme = readerSetting('theme');
+  const size = Number(readerSetting('size'));
+  return <section className={'assistant-reader reader-theme-' + theme} aria-label="阅读室">
+    <header className="reader-header"><div><h2>阅读室</h2>
+      <select aria-label="选择刊期" value={current?.publicationId ?? ''} onChange={e => setId(e.target.value)}>
+        {issues.map(i => <option key={i.publicationId} value={i.publicationId}>{issueLabel(i)}</option>)}
+        {!issues.length && <option value="">暂无刊期</option>}
+      </select></div>
+      <div className="reader-actions">
+        <button onClick={() => setRevision(v => v + 1)} disabled={loading}>{loading ? '读取中…' : '刷新刊期'}</button>
+        <button onClick={() => void choose()}>选择资料目录</button>
+        <button onClick={() => filePicker.current?.click()}>导入旧稿</button>
+        <input type="file" hidden ref={filePicker} accept=".md,.markdown,.txt,.json" onChange={async e => {
+          const file = e.target.files?.[0]; e.target.value = '';
+          if (!file) return;
+          try {
+            const result = await importReaderFile(file, published);
+            setManual(result.issues); if (result.selected) setId(result.selected);
+            setMessage('已导入 ' + file.name);
+          } catch (error) { setMessage('导入失败。' + String(error)); }
+        }} /></div></header>
+    {message && <p role="status" className="reader-notice">{message}</p>}
+    {current ? <div className="reader-issue" style={size ? { fontSize: size } : undefined}>
+      <ReaderArticle key={current.publicationId} issue={current} onExtract={onExtract} onExcerpt={onExcerpt} />
+    </div> : !loading && <p className="reader-empty">选择 ai-daily-reader 的资料目录，或导入 Markdown、TXT 原稿及阅读室 JSON 备份。</p>}
+  </section>;
+}
