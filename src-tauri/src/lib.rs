@@ -42,10 +42,9 @@ fn claim_single_instance() -> Option<isize> {
     if mutex == 0 { return Some(0); }
     if std::io::Error::last_os_error().raw_os_error() != Some(183) { return Some(mutex); }
     unsafe { CloseHandle(mutex); }
-    let title: Vec<u16> = "Focus Matrix\0".encode_utf16().collect();
+    let titles = ["知序 · 个人助手\0", "Focus Matrix\0"].map(|title| title.encode_utf16().collect::<Vec<_>>());
     for _ in 0..20 {
-        let existing = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-        if existing != 0 {
+        if let Some(existing) = titles.iter().map(|title| unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }).find(|window| *window != 0) {
             unsafe { ShowWindow(existing, 9); SetForegroundWindow(existing); }
             break;
         }
