@@ -101,7 +101,7 @@ export function TaskItem({ task, source, onPlace, focus, fontSize, onChange, onD
   }, []);
 
   return <div className={`task-item${task.completed ? ' is-complete' : ''}`} data-task-id={task.id}>
-    <span className="drag-handle" draggable={false} title="拖到其他象限或右侧日程" aria-label="拖动任务"
+    <span className="drag-handle" draggable={false} title={onPlace ? '拖到其他象限或右侧日程' : '拖动到其他象限'} aria-label="拖动任务"
       onPointerDown={event=>{dragStart.current={x:event.clientX,y:event.clientY};event.currentTarget.setPointerCapture(event.pointerId);}}
       onPointerUp={event=>{
         const start=dragStart.current;dragStart.current=null;

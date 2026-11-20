@@ -234,6 +234,7 @@ try {
   await evaluate("document.querySelector('.memo-mode-picker button').click()");
   await click('.memo-schedule-apply');
   await wait("document.querySelector('[data-event-id]')");
+  await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemoSchedules?.[${JSON.stringify(today)}]?.mode==='hourly'`);
   check('Hourly timeline rescheduling, isolated layouts, saved hourly memo and narrow widths');
   await key('k',75,2);
   const failures=[];
@@ -298,6 +299,35 @@ try {
   await wait("JSON.stringify(window.interactionCheck.chatInputs.at(-1)).includes('明天下午三点开会')");
   assert.equal(await evaluate("JSON.stringify(window.interactionCheck.chatInputs.at(-1)).includes('不得提取')"),false);
   check('Public link fixture contributes visible article text to extraction');
+  await regression('Small windows use the original layout and resizing keeps the selected date', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 720, height: 480, deviceScaleFactor: 1, mobile: false });
+    await send('Page.reload');
+    await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.matrix')");
+    const hasSize = (selector) => `Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`;
+    const matrix = hasSize('.matrix'), dates = hasSize('.assistant-dates');
+    assert.equal(await evaluate(dates), false, 'Date view is hidden in the small matrix window');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.quadrant')).borderTopWidth"), '0px', 'Small matrix uses the original quadrant styling');
+    await click('.calendar-button');
+    await wait(`${dates} && !${matrix}`);
+    const selected = await evaluate("(()=>{const day=document.querySelector('.calendar-day:not(.is-today)');day.click();return day.dataset.date})()");
+    await wait(`document.querySelector('[data-selected-date]').dataset.selectedDate===${JSON.stringify(selected)}`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+    await wait(`${dates} && ${matrix}`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 520, height: 360, deviceScaleFactor: 1, mobile: false });
+    await wait(`${dates} && !${matrix}`);
+    assert.equal(await evaluate("document.querySelector('[data-selected-date]').dataset.selectedDate"), selected);
+    await click('.calendar-button');
+    await wait(`${matrix} && !${dates}`);
+    await evaluate("sessionStorage.setItem('window-check-maximized','1');window.dispatchEvent(new Event('resize'))");
+    await wait(`${matrix} && ${dates}`);
+    await evaluate("sessionStorage.removeItem('window-check-maximized');window.dispatchEvent(new Event('resize'))");
+    await wait(`${matrix} && !${dates}`);
+    const toggleFullscreen = () => evaluate("document.querySelector('.assistant-navigation button:last-child').click()");
+    await toggleFullscreen();
+    await wait(`${matrix} && ${dates}`);
+    await toggleFullscreen();
+    await wait(`${matrix} && !${dates}`);
+  });
   await regression('Split home, bidirectional pointer drag, reader back and report round trip', async () => {
     const issue = { publicationId:'board-fixture', date:today, edition:1,
       text:'# 测试刊期\n\n## 评审事项\n\n评审会在 K317，今天下午三点核对整合流程。' };

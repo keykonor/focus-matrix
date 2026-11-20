@@ -39,6 +39,7 @@ import { defaultSettings, quadrants, type AppSettings, type DailyMemos, type Mem
 
 const windowHandle = getCurrentWindow();
 const windowStateFlags = StateFlags.POSITION | StateFlags.SIZE | StateFlags.MAXIMIZED;
+const wideWindowQuery = '(min-width: 1000px)';
 
 function logError(message: string, error: unknown) {
   if (import.meta.env.DEV) console.error(message, error);
@@ -54,10 +55,34 @@ export default function App() {
   const [section, setSection] = useState<'today'|'reader'|'plan'|'report'>('today');
   const [dayDate, setDayDate] = useState<string>();
   const [calendarOnly, setCalendarOnly] = useState(false);
+  const [wideWindow, setWideWindow] = useState(() => window.matchMedia(wideWindowQuery).matches);
+  const [maximized, setMaximized] = useState(false);
+  const datePanel = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ date: string; mode: MemoSchedule['mode'] }>();
   const [readerOpened, setReaderOpened] = useState(false);
   const readerReturn = useRef<'today' | 'plan' | 'report'>('today');
   const [fullscreen, setFullscreen] = useState(false);
+  const splitView = wideWindow || maximized || fullscreen;
+  const showCalendarOnly = !splitView && calendarOnly;
+  useEffect(() => {
+    const width = window.matchMedia(wideWindowQuery);
+    const updateWidth = () => setWideWindow(width.matches);
+    let active = true;
+    const updateWindowMode = () => {
+      void Promise.all([windowHandle.isMaximized(), windowHandle.isFullscreen()]).then(([large, full]) => {
+        if (active) { setMaximized(large === true); setFullscreen(full === true); }
+      }).catch(() => {});
+    };
+    width.addEventListener('change', updateWidth);
+    window.addEventListener('resize', updateWindowMode);
+    updateWidth();
+    updateWindowMode();
+    return () => {
+      active = false;
+      width.removeEventListener('change', updateWidth);
+      window.removeEventListener('resize', updateWindowMode);
+    };
+  }, []);
   const [dailyReports, setDailyReports] = useState<AppData['dailyReports']>();
   const [readingExcerpts, setReadingExcerpts] = useState<AppData['readingExcerpts']>();
   const [importOpen, setImportOpen] = useState(false);
@@ -501,7 +526,9 @@ export default function App() {
     if (!canEdit()) return;
     setImportOpen(false);
     setSection('today');
-    setCalendarOnly(value => section === 'today' ? !value : true);
+    if (splitView) {
+      requestAnimationFrame(() => datePanel.current?.querySelector<HTMLButtonElement>('.calendar-day.is-selected')?.focus());
+    } else setCalendarOnly(value => section === 'today' ? !value : true);
   };
   const openHistory = async () => { await flushSave(); setHistoryOpen(true); };
   const saveVersion = async () => {
@@ -627,9 +654,9 @@ export default function App() {
     <div ref={interactionRoot} inert={interactionLocked} aria-disabled={interactionLocked} style={{ display: 'contents' }}
       onBeforeInputCapture={protectInteraction} onInputCapture={protectInteraction} onChangeCapture={protectInteraction}
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
-    <div className="assistant-frame"><div className="assistant-surface">
+    <div className={splitView ? 'assistant-frame split-view' : 'assistant-frame'}><div className="assistant-surface">
     <TitleBar onSettings={() => setSettingsOpen(true)} importButtonRef={captureButton}
-      today={today} calendarOpen={section === 'today' && calendarOnly} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
+      today={today} calendarOpen={section === 'today' && showCalendarOnly} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
       navigation={<nav className="assistant-navigation" aria-label="工作区">
         <button className="assistant-reading-entry" type="button" aria-pressed={section === 'reader'} onClick={toggleReader}>AI 阅读</button>
         {section === 'reader' ? <button type="button" onClick={toggleReader}>← 返回</button> :
@@ -646,7 +673,7 @@ export default function App() {
         </nav></div>
         <button type="button" className="chat-button chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>← 返回{section === 'reader' ? '阅读' : '首页'}</button>
       </header>
-      <CapturePanel open={importOpen && captureOpen} today={today} contextDate={calendarOnly ? captureDate ?? today : undefined}
+      <CapturePanel open={importOpen && captureOpen} today={today} contextDate={showCalendarOnly ? captureDate ?? today : undefined}
         onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />
       {importOpen && <div hidden={captureOpen}><ChatImportPanel date={captureDate ?? today} seed={importSeed}
         memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())])}
@@ -656,14 +683,14 @@ export default function App() {
     {!importOpen && (section === 'report' || section === 'plan') && <AssistantDay key={section} date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
       agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} initialView={section} onDateChange={setDayDate} onPlan={planDay}
       onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
-    <div className={'assistant-columns' + (calendarOnly ? ' calendar-only' : '')} hidden={section !== 'today' || importOpen}>
-      {!calendarOnly && <main className="matrix" aria-label="艾森豪威尔任务矩阵">
+    <div className="assistant-columns" hidden={section !== 'today' || importOpen}>
+      <main className="matrix" hidden={showCalendarOnly} aria-label="艾森豪威尔任务矩阵">
         {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources}
           tasks={tasks.filter(task => task.quadrant === quadrant && (settings.showCompleted || !task.completed))}
           focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
-          onPlace={onPlaceTask} onPlaceEvent={onPlaceEvent} />)}
-      </main>}
-      <div className="assistant-dates" onDragOverCapture={event => {
+          onPlace={splitView ? onPlaceTask : undefined} onPlaceEvent={splitView ? onPlaceEvent : undefined} />)}
+      </main>
+      <div className="assistant-dates" ref={datePanel} hidden={!splitView && !showCalendarOnly} onDragOverCapture={event => {
         if (event.dataTransfer.types.includes('text/task-id')) event.preventDefault();
       }} onDropCapture={event => {
         const id = event.dataTransfer.getData('text/task-id');
@@ -674,7 +701,7 @@ export default function App() {
       }}>
         <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
           agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onSaveAgendaText={saveAgendaText} onCreateAgendaTask={createAgendaTask}
-          placed={placed} onPlaceEvent={calendarOnly ? undefined : onPlaceEvent} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
+          placed={placed} onPlaceEvent={splitView ? onPlaceEvent : undefined} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
             if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
           }} onDiaryChange={updateDiary} onChange={updateMemo} />
       </div>
