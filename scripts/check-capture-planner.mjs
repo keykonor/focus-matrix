@@ -331,7 +331,13 @@ try {
   await regression('Split home, bidirectional pointer drag, reader back and report round trip', async () => {
     const issue = { publicationId:'board-fixture', date:today, edition:1,
       text:'# 测试刊期\n\n## 评审事项\n\n评审会在 K317，今天下午三点核对整合流程。' };
-    await evaluate(`sessionStorage.setItem('reader-check-issues', ${JSON.stringify(JSON.stringify([issue]))})`);
+    const priorDate = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 12)).toISOString().slice(0, 10);
+    const earlier = [
+      { publicationId:'prior-edition-2', date:priorDate, edition:2, text:'# 上月日报第二期\n\n## 第二期目录\n\n第二版正文' },
+      { publicationId:'prior-edition-1', date:priorDate, edition:1,
+        text:'# 上月日报第一期\n\n' + '导读段落。\n'.repeat(40) + '\n## 第一版目录\n\n第一版正文\n' + '正文段落。\n'.repeat(40) },
+    ];
+    await evaluate(`sessionStorage.setItem('reader-check-issues', ${JSON.stringify(JSON.stringify([issue, ...earlier]))})`);
     await send('Page.reload');
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 950, deviceScaleFactor: 1, mobile: false });
     await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.assistant-columns > .matrix')");
@@ -358,6 +364,31 @@ try {
     assert.equal((await saved()).tasks.filter(task=>task.text===chosen.text).length,1);
     await click('.assistant-reading-entry');
     await wait("document.querySelector('.reader-body')?.textContent.includes('K317')");
+    assert.ok(await evaluate(`(() => {
+      const side=document.querySelector('.reader-sidebar'), body=document.querySelector('.reader-body');
+      return side?.offsetWidth>0 && side.getBoundingClientRect().right<=body.getBoundingClientRect().left;
+    })()`), 'The issue calendar and table of contents belong to the left of the article');
+    await click('.reader-issue-calendar [aria-label="阅读室上个月"]');
+    await click(`.reader-issue-calendar button[data-issue-date="${priorDate}"]`);
+    await wait("document.querySelectorAll('.reader-editions button').length===2 && document.querySelector('.reader-body').textContent.includes('第二版正文')");
+    await click('.reader-editions button[data-issue-id="prior-edition-1"]');
+    await wait("document.querySelector('.reader-toc').textContent.includes('第一版目录') && document.querySelector('.reader-body').textContent.includes('第一版正文')");
+    await click('.reader-toc button[data-jump-line="44"]');
+    await wait(`(() => {
+      const body = document.querySelector('.reader-body'), heading = document.querySelector('#reader-line-44');
+      return body.scrollTop > 0 && Math.abs(heading.getBoundingClientRect().top - body.getBoundingClientRect().top) <= 2;
+    })()`);
+    const empty = priorDate.slice(0, 7)+'-13';
+    await click(`.reader-issue-calendar button[data-issue-date="${empty}"]`);
+    await wait("document.querySelector('.reader-empty')?.textContent.includes('当天暂无日报') && !document.querySelector('.reader-body')");
+    await click('.reader-issue-calendar [aria-label="阅读室回到今天"]');
+    await wait("document.querySelector('.reader-body')?.textContent.includes('K317')");
+    await send('Emulation.setDeviceMetricsOverride', { width: 520, height: 360, deviceScaleFactor: 1, mobile: false });
+    await wait("!document.querySelector('.reader-sidebar') && document.querySelector('select[aria-label=选择刊期]')?.value==='board-fixture'");
+    await evaluate("document.querySelector('.assistant-navigation button:last-child').click()");
+    await wait("document.querySelector('.reader-sidebar')?.offsetWidth>0 && document.querySelector('.reader-body')?.textContent.includes('K317')");
+    await evaluate("document.querySelector('.assistant-navigation button:last-child').click()");
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 950, deviceScaleFactor: 1, mobile: false });
     await evaluate("(()=>{const p=[...document.querySelectorAll('.reader-body p')].find(p=>p.textContent.includes('K317'));const r=document.createRange();r.selectNodeContents(p);const s=window.getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));})()");
     await wait("document.querySelector('.reader-selection')?.textContent.includes('K317')");
     const press = async (selector, label) => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);

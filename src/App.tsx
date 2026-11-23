@@ -679,7 +679,7 @@ export default function App() {
         memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())])}
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>
-    {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
+    {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader expanded={splitView} today={today} onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
     {!importOpen && (section === 'report' || section === 'plan') && <AssistantDay key={section} date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
       agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} initialView={section} onDateChange={setDayDate} onPlan={planDay}
       onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}

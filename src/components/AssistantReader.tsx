@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { excerptDate, excerptSource, issueLabel, questionContext, readerBlocks, searchBlocks, type ReaderIssue } from '../readerContent';
+import { excerptDate, excerptSource, issueLabel, questionContext, readerBlocks, searchBlocks, type ReaderBlock, type ReaderIssue } from '../readerContent';
 import { importReaderFile, manualIssues, readLibrary, readerSetting, saveReaderSetting } from '../readerLibrary';
 import { ReaderMarkdown } from './ReaderMarkdown';
+import { ReaderSidebar } from './ReaderSidebar';
 import './assistantReader.css';
 
 export { loadReaderHomeSummary } from '../readerLibrary';
@@ -11,8 +12,16 @@ interface ReaderActions {
   onExcerpt?: (text: string, date: string, source: string) => void | Promise<void>;
 }
 
-function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue: ReaderIssue }) {
-  const blocks = useMemo(() => readerBlocks(issue.text), [issue.text]);
+interface ReaderArticleProps extends ReaderActions {
+  issue: ReaderIssue;
+  blocks: ReaderBlock[];
+  headings: ReaderBlock[];
+  expanded: boolean;
+  article: RefObject<HTMLElement | null>;
+  jump: (line: number) => void;
+}
+
+function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExtract, onExcerpt }: ReaderArticleProps) {
   const [selection, setSelection] = useState({ text: '', line: 0 });
   const [query, setQuery] = useState('');
   const [hit, setHit] = useState(-1);
@@ -22,7 +31,6 @@ function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue:
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
-  const article = useRef<HTMLElement>(null);
   const alive = useRef(false);
   const source = selection.text ? excerptSource(issue, blocks, selection.line) : '';
   useLayoutEffect(() => {
@@ -47,9 +55,6 @@ function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue:
     setSelection({ text: selected!.toString().trim(), line: Number(line) || blocks[0]?.line || 1 });
     setNotice('');
   }
-  function jump(line: number) {
-    article.current?.querySelector('[data-reader-line="' + line + '"]')?.scrollIntoView({ block: 'start' });
-  }
   function findNext(delta: number) {
     if (!matches.length) return;
     const next = hit < 0 ? (delta > 0 ? 0 : matches.length - 1) : (hit + delta + matches.length) % matches.length;
@@ -68,8 +73,8 @@ function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue:
   }
   return <div className="reader-work">
     <div className="reader-tools">
-      <label>本期目录 <select aria-label="本期目录" value="" onChange={e => jump(Number(e.target.value))}><option value="">跳到章节</option>
-        {blocks.filter(b => b.level >= 1 && b.level <= 3).map(b => <option key={b.line} value={b.line}>{b.text}</option>)}</select></label>
+      {!expanded && <label>本期目录 <select aria-label="本期目录" value="" onChange={e => jump(Number(e.target.value))}><option value="">跳到章节</option>
+        {headings.map(b => <option key={b.line} value={b.line}>{b.text}</option>)}</select></label>}
       <div className="reader-find">
         <input type="search" aria-label="搜索本期正文" placeholder="搜索本期正文" value={query}
           onChange={e => { setQuery(e.target.value); setHit(-1); }} onKeyDown={e => { if (e.key === 'Enter') findNext(e.shiftKey ? -1 : 1); }} />
@@ -103,7 +108,7 @@ function ReaderArticle({ issue, onExtract, onExcerpt }: ReaderActions & { issue:
   </div>;
 }
 
-export function AssistantReader({ onExtract, onExcerpt }: ReaderActions) {
+export function AssistantReader({ onExtract, onExcerpt, expanded, today }: ReaderActions & { expanded: boolean; today: string }) {
   const [published, setPublished] = useState<ReaderIssue[]>([]);
   const [manual, setManual] = useState(manualIssues);
   const [id, setId] = useState(() => readerSetting('current'));
@@ -111,9 +116,31 @@ export function AssistantReader({ onExtract, onExcerpt }: ReaderActions) {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [directory, setDirectory] = useState(() => readerSetting('directory'));
+  const [viewedMonth, setViewedMonth] = useState<string>();
+  const [emptyDate, setEmptyDate] = useState<string>();
   const filePicker = useRef<HTMLInputElement>(null);
+  const article = useRef<HTMLElement>(null);
   const issues = [...published, ...manual.filter(m => !published.some(p => p.text === m.text))];
   const current = issues.find(item => item.publicationId === id) ?? issues[0];
+  const selectedDate = (expanded ? emptyDate : undefined) ?? current?.date ?? today;
+  const shown = expanded && emptyDate ? issues.find(issue => issue.date === emptyDate) : current;
+  const blocks = useMemo(() => shown ? readerBlocks(shown.text) : [], [shown?.text]);
+  const headings = blocks.filter(block => block.level >= 1 && block.level <= 3 && block.text);
+  const selectIssue = (issue: ReaderIssue) => {
+    setId(issue.publicationId);
+    setEmptyDate(undefined);
+    setViewedMonth(undefined);
+  };
+  const selectDate = (date: string) => {
+    const edition = current?.date === date ? current : issues.find(issue => issue.date === date);
+    if (edition) selectIssue(edition);
+    else {
+      setEmptyDate(date);
+      setViewedMonth(undefined);
+    }
+  };
+  const jump = (line: number) =>
+    article.current?.querySelector('[data-reader-line="' + line + '"]')?.scrollIntoView({ block: 'start' });
   useEffect(() => {
     let live = true;
     setLoading(true); setMessage('');
@@ -138,10 +165,13 @@ export function AssistantReader({ onExtract, onExcerpt }: ReaderActions) {
   const size = Number(readerSetting('size'));
   return <section className={'assistant-reader reader-theme-' + theme} aria-label="阅读室">
     <header className="reader-header"><div><h2>阅读室</h2>
-      <select aria-label="选择刊期" value={current?.publicationId ?? ''} onChange={e => setId(e.target.value)}>
+      {!expanded && <select aria-label="选择刊期" value={current?.publicationId ?? ''} onChange={e => {
+        const issue = issues.find(item => item.publicationId === e.target.value);
+        if (issue) selectIssue(issue);
+      }}>
         {issues.map(i => <option key={i.publicationId} value={i.publicationId}>{issueLabel(i)}</option>)}
         {!issues.length && <option value="">暂无刊期</option>}
-      </select></div>
+      </select>}</div>
       <div className="reader-actions">
         <button onClick={() => setRevision(v => v + 1)} disabled={loading}>{loading ? '读取中…' : '刷新刊期'}</button>
         <button onClick={() => void choose()}>选择资料目录</button>
@@ -151,13 +181,22 @@ export function AssistantReader({ onExtract, onExcerpt }: ReaderActions) {
           if (!file) return;
           try {
             const result = await importReaderFile(file, published);
-            setManual(result.issues); if (result.selected) setId(result.selected);
+            setManual(result.issues);
+            const imported = [...published, ...result.issues].find(issue => issue.publicationId === result.selected);
+            if (imported) selectIssue(imported);
             setMessage('已导入 ' + file.name);
           } catch (error) { setMessage('导入失败。' + String(error)); }
         }} /></div></header>
     {message && <p role="status" className="reader-notice">{message}</p>}
-    {current ? <div className="reader-issue" style={size ? { fontSize: size } : undefined}>
-      <ReaderArticle key={current.publicationId} issue={current} onExtract={onExtract} onExcerpt={onExcerpt} />
-    </div> : !loading && <p className="reader-empty">选择 ai-daily-reader 的资料目录，或导入 Markdown、TXT 原稿及阅读室 JSON 备份。</p>}
+    <div className="reader-layout">
+      {expanded && <ReaderSidebar today={today} month={viewedMonth ?? selectedDate.slice(0, 7)} date={selectedDate}
+        issues={issues} current={shown} headings={headings} onMonth={setViewedMonth} onDate={selectDate} onIssue={selectIssue} onJump={jump} />}
+      <div className="reader-issue" style={size ? { fontSize: size } : undefined}>
+        {shown ? <ReaderArticle key={shown.publicationId} issue={shown} blocks={blocks} headings={headings}
+          expanded={expanded} article={article} jump={jump} onExtract={onExtract} onExcerpt={onExcerpt} />
+          : !loading && <p className="reader-empty">{issues.length || emptyDate ? '当天暂无日报。选择带圆点的日期查看。'
+            : '选择 ai-daily-reader 的资料目录，或导入 Markdown、TXT 原稿及阅读室 JSON 备份。'}</p>}
+      </div>
+    </div>
   </section>;
 }
