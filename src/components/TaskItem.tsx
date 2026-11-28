@@ -124,7 +124,7 @@ export function TaskItem({ task, source, onPlace, focus, fontSize, onChange, onD
         if (files.length) { void addImages(files); return; }
         const value = event.dataTransfer.getData('text/uri-list').split(/\r?\n/).find(line => /^https?:\/\//i.test(line)) || event.dataTransfer.getData('text/plain');
         if (value) updateText(`${visibleTaskText(taskRef.current.text)}${visibleTaskText(taskRef.current.text) ? '\n' : ''}${value}`);
-      }}><textarea ref={inputRef} className="task-text" rows={1} value={text} placeholder="输入任务，回车保存…" aria-label="任务内容"
+      }}><textarea ref={inputRef} className="task-text" rows={1} value={text} placeholder="输入任务，回车新增下一项…" aria-label="任务内容"
       onChange={(event) => updateText(event.target.value)}
       onClick={(event) => { const url = linkFromSelection(text, event.currentTarget); if (url) openLink(url); }}
       onPaste={event => { const files = Array.from(event.clipboardData.files);

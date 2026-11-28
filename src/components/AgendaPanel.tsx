@@ -1,6 +1,6 @@
 import { chatPeriodForHour } from '../chatImport';
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { agendaLayout, agendaConflicts, agendaForDate, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { hourLabel } from '../memoSchedule';
 import { isDateKey } from '../calendarModel';
@@ -83,21 +83,20 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
     if (draft && !draftSource) setDraft(undefined);
   }, [draft, draftSource]);
 
-  const update = (patch: Partial<Draft>) => setDraft(current => current && { ...current, ...patch });
-  const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!draft || !draftSource || !draft.text.trim() || !isDateKey(draft.date)) return;
-    const { id, text, date, period, startTime, endTime, deadline, repeat, remindMinutes } = draft;
-    const now = new Date().toISOString();
-    const fields = {
-      text: text.trim(), date, period, startTime, endTime: startTime && !deadline ? endTime : undefined,
+  const validDraft = (value: Draft) => value.text.trim() && isDateKey(value.date) &&
+    (mode !== 'hourly' || value.startTime) && (!value.startTime || value.endTime !== value.startTime);
+  const update = (patch: Partial<Draft>) => {
+    if (!draft || !draftSource) return;
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    if (!validDraft(next)) return;
+    const { id, text, date, period, startTime, endTime, deadline, repeat, remindMinutes } = next;
+    const saved = {
+      ...draftSource, text: text.trim(), date, period, startTime, endTime: startTime && !deadline ? endTime : undefined,
       deadline: startTime ? deadline : undefined, repeat, remindMinutes: startTime ? remindMinutes : undefined,
+      updatedAt: new Date().toISOString(),
     };
-    if (startTime && fields.endTime === startTime) return;
-    const saved = { ...draftSource, ...fields, updatedAt: now };
-    const events = agenda.events.map(item => item.id === id ? saved : item);
-    onChange({ ...agenda, events });
-    setDraft(undefined);
+    onChange({ ...agenda, events: agenda.events.map(item => item.id === id ? saved : item) });
   };
 
   const renderOccurrence = (event: AgendaOccurrence) => {
@@ -145,7 +144,7 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
     </header>
     {conflicts.length > 0 && <p className="agenda-status" role="status">有 {conflicts.length} 组日程时间重叠。</p>}
     {linkError && <p className="agenda-status" role="status">无法打开此网址。</p>}
-    {draft && <form className="agenda-editor" aria-label="编辑日程" onSubmit={save}>
+    {draft && <form className="agenda-editor" aria-label="编辑日程" onSubmit={event => { event.preventDefault(); if (validDraft(draft)) setDraft(undefined); }}>
       <label className="agenda-title">日程内容<textarea rows={2} required value={draft.text} onChange={event => update({ text: event.target.value })} autoFocus /></label>
       <div className="agenda-fields">
         <label>日期<input type="date" required value={draft.date} onChange={event => update({ date: event.target.value })} /></label>
@@ -176,8 +175,8 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
       {draft.startTime && draft.endTime === draft.startTime && <p className="agenda-status">开始和结束时间不能相同。</p>}
       {draftSource?.repeat && draftSource.repeat !== 'none' && <p className="agenda-status">编辑将应用于整项重复日程，包括之后的日期。</p>}
       <div className="agenda-editor-actions">
-        <button type="button" className="memo-schedule-button" onClick={() => setDraft(undefined)}>取消</button>
-        <button type="submit" className="agenda-save" disabled={!draft.text.trim() || Boolean(draft.startTime && draft.endTime === draft.startTime)}>保存日程</button>
+        <span className="agenda-status">{validDraft(draft) ? '改动自动保存' : '当前输入无效，已保留上次有效内容'}</span>
+        <button type="button" className="memo-schedule-button" onClick={() => setDraft(undefined)}>关闭</button>
       </div>
     </form>}
     {!hasSummary && !draft && <p className="agenda-empty">当天暂无日程</p>}

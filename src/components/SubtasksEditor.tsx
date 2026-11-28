@@ -17,7 +17,7 @@ function SubtaskRow({ item, focus, onChange, onEnter, onDelete }: {
     return () => observer.disconnect();
   }, [item.text]);
   return <div className="subtask-row" data-subtask-id={item.id}>
-    <textarea ref={input} rows={1} className="subtask-text" aria-label="子任务内容" placeholder="输入子任务，回车保存…"
+    <textarea ref={input} rows={1} className="subtask-text" aria-label="子任务内容" placeholder="输入子任务，回车新增下一项…"
       value={item.text} onChange={event => onChange({ text: event.target.value })}
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); }

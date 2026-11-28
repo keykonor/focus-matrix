@@ -15,7 +15,7 @@ interface Props {
   agenda: AgendaData;
   hours: number[];
   renderMemo: (hour: number, events: ReactNode) => ReactNode;
-  onSaveText?: (id: string, text: string) => Promise<void>;
+  onUpdateText?: (id: string, text: string) => void;
   onPlan: (request: PlanRequest) => Promise<void>;
   onComplete: (eventId: string, completed: boolean) => void;
   onCreateTask?: (eventId: string) => void;
@@ -29,14 +29,12 @@ const hourTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 const eventTime = (event: { startTime?: string; endTime?: string; deadline?: boolean }) => !event.startTime ? '待安排' :
   event.deadline ? `${event.startTime} 截止` : event.endTime ? `${event.startTime}—${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}` : `${event.startTime} 开始`;
 
-export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMemo, onSaveText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
+export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMemo, onUpdateText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
   const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [proposal, setProposal] = useState<Proposal>();
   const [selected, setSelected] = useState<string>();
   const [eventText, setEventText] = useState('');
-  const [textError, setTextError] = useState('');
-  const [savingText, setSavingText] = useState(false);
   const [deleteId, setDeleteId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,20 +64,6 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
     (!proposal.endTime || Number.isFinite(timeMinutes(proposal.endTime)) && proposal.endTime !== proposal.startTime) ? proposal : undefined;
   if (preview) timed.push({ ...preview, id: 'planning-preview' });
   const visibleHours = visiblePlannerHours(showAll ? ALL_PLANNER_HOURS : hours, timed);
-
-  const saveText = async (event: AgendaOccurrence) => {
-    if (!onSaveText || savingText || !eventText.trim()) return;
-    setSavingText(true);
-    setTextError('');
-    try {
-      await onSaveText(event.id, eventText);
-      setSelected(undefined);
-    } catch (cause) {
-      setTextError(cause instanceof Error ? cause.message : '日程未保存，请重试。');
-    } finally {
-      setSavingText(false);
-    }
-  };
 
   const propose = (id: string, hour?: number, trigger?: HTMLButtonElement) => {
     if (pending.current) return;
@@ -146,26 +130,26 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
     return <div className="planner-event" key={key}>
       {onPlaceEvent && <BoardEventHandle id={event.id} onMove={onPlaceEvent} />}
       <button type="button" className={`planner-block${event.isCompleted ? ' is-completed' : ''}`}
-        draggable={!busy && !savingText} data-event-id={event.id} aria-expanded={selected === key}
+        draggable={!busy} data-event-id={event.id} aria-expanded={selected === key}
         onDragStart={drag => startDrag(drag, event.id)} onClick={() => {
           setSelected(selected === key ? undefined : key);
           setEventText(event.text);
-          setTextError('');
           setDeleteId(undefined);
         }}>
         <span className="planner-block-time">{time}</span>
         <span className="planner-block-title">{event.text}</span>
       </button>
       {selected === key && <section className="planner-selection" aria-label="已选日程">
-        {onSaveText && <form onSubmit={submit => { submit.preventDefault(); void saveText(event); }}>
-          <label>日程内容<textarea aria-label="编辑此小时的日程" autoFocus rows={2} required disabled={savingText}
-            value={eventText} onChange={change => setEventText(change.target.value)} /></label>
+        {onUpdateText && <div className="planner-text-editor">
+          <label>日程内容<textarea aria-label="编辑此小时的日程" autoFocus rows={2} value={eventText}
+            onChange={change => {
+              const text = change.target.value;
+              setEventText(text);
+              onUpdateText(event.id, text);
+            }} /></label>
+          {!eventText.trim() && <p role="status">日程内容不能为空，已保留上次有效内容。</p>}
           {event.repeat && event.repeat !== 'none' && <p>内容修改将应用于整项重复日程。</p>}
-          <button type="submit" className="planner-save-text" disabled={savingText || !eventText.trim() || eventText.trim() === event.text}>
-            {savingText ? '保存中…' : '保存内容'}
-          </button>
-          {textError && <p role="alert">{textError}</p>}
-        </form>}
+        </div>}
         {controls(event)}
         {event.sourceText && <details><summary>查看原文</summary><p>{event.sourceText}</p></details>}
       </section>}

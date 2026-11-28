@@ -110,29 +110,32 @@ try {
   assert.equal((await data()).completedTasks.length, 1);
   console.log('same-day completions remain visible: OK');
 
-  // Task text remains a draft until Enter or another explicit save action.
+  // Editing persists text even when the application reloads without Enter.
   const beforeTyping = await data();
   const editSelector = '.task-item[data-task-id="未完成"] textarea';
   await evaluate(`(() => { const field = document.querySelector(${JSON.stringify(editSelector)});
     field.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, '回车提交的合成事项');
     field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-  await delay(700);
-  assert.deepEqual(await data(), beforeTyping, 'Typing still triggered realtime saving before Enter');
-  await evaluate("window.dispatchEvent(new Event('online'))");
-  await delay(1600);
-  assert.deepEqual(await data(), beforeTyping, 'Background cloud sync persisted unsubmitted text');
-  assert.equal(await evaluate("window.interactionCheck.syncContents.some(content => JSON.stringify(content).includes('回车提交'))"), false);
+  await delay(750);
+  assert.equal((await data()).tasks.find(task => task.id === '未完成').text, '回车提交的合成事项', 'task change must persist without Enter');
+  await send('Page.reload');
+  await wait(`document.querySelector(${JSON.stringify(editSelector)})?.value==='回车提交的合成事项'`);
+  const localSaveCalls = () => evaluate('[window.interactionCheck.localCommitCalls, window.interactionCheck.historySaveCalls]');
+  const idleCommits = await localSaveCalls();
+  await delay(11_000); // Cross the existing background cloud sync interval.
+  assert.deepEqual(await localSaveCalls(), idleCommits, 'idle cloud sync must not call local save');
+  await evaluate(`document.querySelector(${JSON.stringify(editSelector)}).focus()`);
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 });
   await send('Input.insertText', { text: '\n第二行' });
   await evaluate(`document.querySelector(${JSON.stringify(editSelector)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))`);
   await delay(700);
   assert.equal(await evaluate("document.querySelectorAll('.task-item').length"), 3);
-  assert.deepEqual(await data(), beforeTyping, 'Shift+Enter or IME confirmation committed a draft');
   const submittedText = await evaluate(`document.querySelector(${JSON.stringify(editSelector)}).value`);
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks.some(task => task.text === ${JSON.stringify(submittedText)})`);
+  await wait("document.querySelectorAll('.task-item').length === 4");
   assert.equal(await evaluate("document.querySelectorAll('.task-item').length"), 4, 'Enter did not add the next task');
   assert.deepEqual((await data()).dailyMemos, beforeTyping.dailyMemos);
   assert.deepEqual((await data()).settings, beforeTyping.settings);
@@ -140,7 +143,7 @@ try {
   await evaluate(`sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(seed))}); sessionStorage.removeItem('content-check-history');`);
   await send('Page.reload');
   await wait("document.querySelectorAll('.task-item').length === 3 && document.querySelector('.calendar-button')?.disabled === false");
-  console.log('no realtime/background draft save; Enter commits and adds; Shift+Enter/IME keep drafts: OK');
+  console.log('task auto-save survives reload without Enter; Enter still adds the next task: OK');
 
   await evaluate("sessionStorage.setItem('history-check-store-fail', '1'); window.setTestDay('2026-10-17T00:02:00+08:00')");
   await wait("document.querySelector('.save-error')");
@@ -367,7 +370,7 @@ try {
     assert.equal((await data()).tasks.find(task => task.id === '未完成').text.includes('退出前已接受'), true);
     assert.equal((await data()).tasks.find(task => task.id === '未完成').text.includes('退出过程中'), false);
   });
-  await regression('Enter save allows further typing but waits for its next submission', async () => {
+  await regression('a queued auto-save preserves edits typed during an in-flight write', async () => {
     await reloadInteraction(); await delay(1800);
     const field = '.task-item[data-task-id="未完成"] textarea';
     await evaluate("window.interactionCheck.pause('commit_local_data')");
@@ -377,9 +380,6 @@ try {
     await attemptInput(field, '普通保存第二段');
     assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(field)})`), true);
     await evaluate("window.interactionCheck.release('commit_local_data')");
-    await delay(700);
-    assert.equal((await data()).tasks.find(task => task.id === '未完成').text.includes('普通保存第二段'), false);
-    await submitTask();
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks.some(task => task.text.includes('普通保存第一段') && task.text.includes('普通保存第二段'))");
   });
   await regression('midnight transaction locks memos, settings and drag/drop; failure unlocks', async () => {
@@ -492,7 +492,7 @@ try {
     assert.equal((await data()).tasks.some(task => task.text.includes('更新前内容')), true);
     await evaluate("sessionStorage.removeItem('update-check-request'); sessionStorage.removeItem('update-check-ready')");
   });
-  await regression('failed Enter save preserves the draft and manual save retries it', async () => {
+  await regression('failed task save preserves the edit and manual save retries it', async () => {
     await reloadInteraction(); await delay(600);
     const before = await data();
     await attemptInput('.task-item[data-task-id="未完成"] textarea', '回车失败后保留的草稿');
@@ -567,7 +567,7 @@ try {
   });
   await regression('memo hours persist per day and switching layouts keeps notes', async () => {
     await reloadInteraction([], { calendarOpen: true });
-    await wait("document.querySelector('.calendar-button[aria-label=\"切到四宫格\"]') && document.querySelector('.memo-schedule-button')");
+    await wait("document.querySelector('.calendar-panel [aria-controls=memo-schedule-editor]')");
     const date = await evaluate("document.querySelector('.daily-memos').dataset.selectedDate");
     const openEditor = () => evaluate("(() => { const button = document.querySelector('[aria-controls=memo-schedule-editor]'); button.scrollIntoView({block:'nearest'}); button.click(); })()");
     const chooseMode = async mode => {
@@ -668,8 +668,8 @@ try {
     await send('Input.insertText', { text: '09:36' });
     await wait("document.querySelector('.chat-preview-actions .chat-primary').disabled === false");
     await evaluate("document.querySelector('.chat-time-modes button').click()");
-    await wait("document.querySelector('.chat-preview-fields select')");
-    assert.equal(await evaluate("document.querySelector('.chat-preview-fields select').value"), 'morning');
+    await wait("document.querySelector('.chat-preview-fields select:has(option[value=morning])')");
+    assert.equal(await evaluate("document.querySelector('.chat-preview-fields select:has(option[value=morning])').value"), 'morning');
     await evaluate("document.querySelectorAll('.chat-time-modes button')[1].click()");
     await wait("document.querySelector('.chat-clock-input')?.value === '09:36'");
     for (const width of [520, 720, 1200]) {
@@ -690,7 +690,7 @@ try {
     assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), true);
     assert.deepEqual((await data()).agenda, hourly.agenda);
     await evaluate("document.querySelector('.chat-time-modes button').click()");
-    await wait("document.querySelector('.chat-preview-fields select')?.value === 'morning'");
+    await wait("document.querySelector('.chat-preview-fields select:has(option[value=morning])')?.value === 'morning'");
     assert.equal(await evaluate("document.querySelector('.chat-preview-title input[type=checkbox]').disabled"), true,
       'Changing layout alone must not bypass duplicate detection');
     await evaluate("document.querySelector('.chat-preview-title input[type=text]').focus(); document.querySelector('.chat-preview-title input[type=text]').select()");
@@ -786,7 +786,7 @@ try {
     await attemptInput('#chat-source', '小组讨论，地点图书馆');
     await pressEnter();
     await wait("document.querySelector('.chat-preview-fields input[type=date]')?.value === '2026-10-16'");
-    assert.equal(await evaluate("document.querySelector('.chat-preview-fields select').value"), 'afternoon');
+    assert.equal(await evaluate("document.querySelector('.chat-preview-fields select:has(option[value=morning])').value"), 'afternoon');
     assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
     await evaluate("document.querySelector('.chat-preview-actions .chat-primary').click()");
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda?.events.length === 1");

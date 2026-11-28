@@ -11,7 +11,7 @@ export interface BoardDateTarget { date: string; hour?: number; period?: MemoPer
 export function placeBoardTask(current: AppData, baseline: AppData, taskId: string, target: BoardDateTarget, now: string, id: () => string): CaptureCommit {
   const task = baseline.tasks.find(item => item.id === taskId);
   if (!task?.text.trim() || JSON.stringify(task) !== JSON.stringify(current.tasks.find(item => item.id === taskId))) {
-    throw Error('请先按 Enter 保存任务，再拖到日期。');
+    throw Error('任务修改尚未保存，请等自动保存完成后再拖到日期。');
   }
   if (!isDateKey(target.date)) throw Error('请选择有效的日期。');
   const agenda = current.agenda ?? EMPTY_AGENDA;

@@ -132,23 +132,16 @@ export default function App() {
   };
   dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
 
-  const flushSave = useCallback(async (forUpdate = false, commitTasks = true) => {
+  const flushSave = useCallback(async (forUpdate = false, allowRollover = true) => {
     if (restoringRef.current || (updatingRef.current && !forUpdate)) return false;
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const store = storeRef.current;
     if (!store) return false;
     const current = dataRef.current;
-    const snapshot = !commitTasks || forUpdate || rolloverGuard.current === localDateKey() ? current : rolloverCompletedTasks(current, localDateKey());
+    const snapshot = !allowRollover || forUpdate || rolloverGuard.current === localDateKey() ? current : rolloverCompletedTasks(current, localDateKey());
     const rollingOver = snapshot !== current;
     if (rollingOver) { restoringRef.current = true; refreshInteractionLock(); }
-    const next = saveQueue.current.catch(() => undefined).then(() => {
-      const saved = store.baseline;
-      // Look up committed tasks after earlier queued saves finish. Reusing the
-      // old baseline here could overwrite a task just submitted with Enter.
-      return saveData(store, commitTasks || !saved ? snapshot : {
-        ...snapshot, tasks: saved.tasks, completedTasks: saved.completedTasks, taskDay: saved.taskDay,
-      });
-    });
+    const next = saveQueue.current.catch(() => undefined).then(() => saveData(store, snapshot));
     saveQueue.current = next;
     try {
       await next;
@@ -196,10 +189,10 @@ export default function App() {
   }, []);
   const applyCloud = useCallback(async (delivery:CloudDelivery) => {
     if (!canEdit()) throw Error('当前内容正在加载或保存，同步稍后重试');
-    if (hasPendingTaskEdits()) throw Error('任务文字尚未提交，请按回车或点击保存后同步');
+    if (hasPendingTaskEdits()) throw Error('任务修改正在保存，保存完成后将同步');
     if(!(await flushSave())) throw Error('无法保存当前内容，同步稍后重试');
     if(!canEdit()) throw Error('当前内容正在加载或保存，同步稍后重试');
-    if (hasPendingTaskEdits()) throw Error('任务文字尚未提交，请按回车或点击保存后同步');
+    if (hasPendingTaskEdits()) throw Error('任务修改正在保存，保存完成后将同步');
     const current=dataRef.current;
     const merged=mergeContent(delivery.sentContent,{tasks:current.tasks,dailyMemos:current.dailyMemos},
       {...delivery.snapshot.content,tasks:cloudTasks(delivery.snapshot.content.tasks)});
@@ -247,14 +240,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready || restoringRef.current) return;
+    if (!ready || interactionLocked || !canEdit()) return;
     const baseline = storeRef.current?.baseline;
-    if (baseline && same(settings, baseline.settings) && same(dailyMemos, baseline.dailyMemos) &&
+    if (baseline && same(tasks, baseline.tasks) && same(settings, baseline.settings) && same(dailyMemos, baseline.dailyMemos) &&
         same(dailyDiaries, baseline.dailyDiaries ?? {}) && same(dailyMemoSchedules, baseline.dailyMemoSchedules) && same(agenda, baseline.agenda)) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => { void flushSave(false, false); }, 400);
-    return () => { if (saveTimer.current) clearTimeout(saveTimer.current); };
-  }, [settings, dailyMemos, dailyDiaries, dailyMemoSchedules, agenda, ready, interactionLocked, savedRevision, flushSave]);
+    return () => {
+      if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    };
+  }, [tasks, settings, dailyMemos, dailyDiaries, dailyMemoSchedules, agenda, ready, interactionLocked, savedRevision, canEdit, flushSave]);
+
+  useEffect(() => {
+    const flushWhenHidden = () => {
+      if (document.hidden && saveTimer.current && canEdit()) void flushSave(false, false);
+    };
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    return () => document.removeEventListener('visibilitychange', flushWhenHidden);
+  }, [canEdit, flushSave]);
 
   useEffect(() => {
     if (taskSaveRequest > 0) void flushSave();
@@ -485,15 +488,14 @@ export default function App() {
     });
     return count;
   });
-  const saveAgendaText = async (id: string, text: string) => {
+  const updateAgendaText = (id: string, text: string) => {
     const current = dataRef.current;
     const agenda = current.agenda ?? EMPTY_AGENDA;
     const event = agenda.events.find(item => item.id === id);
     const value = text.trim();
-    if (!event || !value) throw new Error('请确认日程仍存在且内容不为空。');
-    if (event.text === value) return;
+    if (!event || !value || event.text === value) return;
     const updated = { ...event, text: value, updatedAt: new Date().toISOString() };
-    await commitAgenda({ ...current, agenda: { ...agenda, events: agenda.events.map(item => item.id === id ? updated : item) } });
+    setAgenda({ ...agenda, events: agenda.events.map(item => item.id === id ? updated : item) });
   };
   const changeAgenda = (next: AgendaData) => {
     if (!canEdit()) return;
@@ -700,7 +702,7 @@ export default function App() {
         if (target) void onPlaceTask(id, target);
       }}>
         <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
-          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onSaveAgendaText={saveAgendaText} onCreateAgendaTask={createAgendaTask}
+          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask}
           placed={placed} onPlaceEvent={splitView ? onPlaceEvent : undefined} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
             if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
           }} onDiaryChange={updateDiary} onChange={updateMemo} />

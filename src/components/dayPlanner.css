@@ -61,7 +61,7 @@
 .planner-block-title, .planner-selection p, .planner-time-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .planner-block.is-completed .planner-block-title { text-decoration: line-through; }
 .planner-selection { padding: 9px; border: 1px solid var(--planner-line); background: var(--planner-paper); border-radius: 5px; }
-.planner-selection form { margin-bottom: 9px; }
+.planner-text-editor { margin-bottom: 9px; }
 .planner-selection textarea {
   display: block;
   width: 100%;

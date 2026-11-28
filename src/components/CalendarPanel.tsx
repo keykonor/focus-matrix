@@ -27,14 +27,14 @@ interface Props {
   agenda?: AgendaData;
   tasks?: Task[];
   onAgendaChange?: (next: AgendaData) => void;
-  onSaveAgendaText?: (id: string, text: string) => Promise<void>;
+  onUpdateAgendaText?: (id: string, text: string) => void;
   onCreateAgendaTask?: (eventId: string) => void;
   importOpen?: boolean;
 }
 
 export function CalendarPanel({
   today, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
-  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onSaveAgendaText, onCreateAgendaTask, importOpen,
+  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
   const [editEventId, setEditEventId] = useState<string>();
@@ -152,7 +152,7 @@ export function CalendarPanel({
         occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
         onJump={(nextMode, field) => setJump({ date: selectedDate, mode: nextMode, field })}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
-      {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onSaveText={onSaveAgendaText}
+      {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onUpdateText={onUpdateAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
         onComplete={(id, completed) => {
           const occursToday = agendaForDate(agenda, selectedDate).some(event => event.id === id);

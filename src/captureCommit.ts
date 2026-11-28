@@ -44,7 +44,7 @@ export function planCommit(current: AppData, baseline: AppData, request: PlanReq
   if (request.eventId && !source) throw Error('日程已变更，请重新选择。');
   const task = request.taskId ? baseline.tasks.find(task => task.id === request.taskId) : undefined;
   if (request.taskId && (!task || JSON.stringify(current.tasks.find(item => item.id === task.id)) !== JSON.stringify(task))) {
-    throw Error('此任务有未提交的文字，请先按 Enter（回车）保存，再安排时间。');
+    throw Error('任务修改尚未保存，请等自动保存完成后再安排时间。');
   }
   if (!source && !task) throw Error('请先选择要安排的事项。');
   if (!source && agenda.events.some(event => event.taskId === task?.id && event.date === request.date)) throw Error('此任务当天已有日程，请编辑已有安排。');

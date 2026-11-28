@@ -25,7 +25,7 @@ export function useCloudSharing(ready:boolean,controller:Controller){
    }
    let next:CloudStatus;if(command==='sync_cloud'){
     if(!manual&&callbacks.current.hasPendingEdits?.())return;
-    if(!await callbacks.current.flush())throw Error('本地保存失败，同步已暂停');
+    if(manual&&!await callbacks.current.flush())throw Error('本地保存失败，同步已暂停');
     next=await invoke<CloudStatus>(command,{content:callbacks.current.read()});
    }else next=await invoke<CloudStatus>(command,args);
    // Publish restored config/bindings even if applying a delivery later fails.

@@ -34,6 +34,8 @@ const interactionCheck = {
   },
   emit,
   quitCalls: 0,
+  localCommitCalls: 0,
+  historySaveCalls: 0,
   syncContents: [] as unknown[],
   documentOpens: [] as string[],
   linkOpens: [] as string[],
@@ -100,6 +102,7 @@ mockIPC(async (command, payload) => {
   if (command === 'finish_update_prepare') { sessionStorage.setItem('update-check-ready', String(payload?.nonce)); return; }
   if (command === 'quit_app') { interactionCheck.quitCalls++; sessionStorage.setItem('update-check-quit', '1'); return; }
   if (command === 'commit_local_data') {
+    interactionCheck.localCommitCalls++;
     if (sessionStorage.getItem('history-check-store-fail') === '1') { sessionStorage.removeItem('history-check-store-fail'); throw new Error('Simulated atomic data write failure'); }
     const next = structuredClone(store);
     const patch = payload?.patch as Record<string, unknown>;
@@ -125,6 +128,7 @@ mockIPC(async (command, payload) => {
   if (command === 'create_mobile_pairing') return {pairingUrl:'https://example.invalid/mobile/index.html#pair=test',expiresAt:Date.now()+600000};
   if (command === 'get_cloud_changes') return {items:[]};
   if (command === 'save_content_version') {
+    interactionCheck.historySaveCalls++;
     if (sessionStorage.getItem('history-check-fail') === '1') throw new Error('Simulated history write failure');
     const persisted = sessionStorage.getItem('calendar-check-data');
     if (persisted) {

@@ -132,14 +132,13 @@ try {
   await click(root + ' .subtask-add-icon');
   await wait("document.querySelectorAll('.subtask-row').length===3");
   const added = root + ' .subtask-row:last-of-type textarea';
-  const before = await data();
   await edit(added, '整理结论');
-  await delay(700); assert.deepEqual(await data(), before, 'Child text saved before Enter');
+  await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks?.[2]?.text==='整理结论'");
   await press('Enter', { modifiers: 8 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 });
   await send('Input.insertText', { text: '补充说明' });
   await evaluate('document.querySelector(' + JSON.stringify(added) + ').dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}))');
-  await delay(600); assert.deepEqual(await data(), before, 'Shift+Enter or IME saved child draft');
+  assert.equal(await evaluate("document.querySelectorAll('.subtask-row').length"), 3, 'Shift+Enter or IME must not add a child');
   const submitted = await evaluate('document.querySelector(' + JSON.stringify(added) + ').value');
   await evaluate('document.querySelector(' + JSON.stringify(added) + ').focus()');
   await press('Enter');

@@ -35,7 +35,7 @@ describe('narrow capture commits', () => {
     expect(result.persisted.agenda?.events[0].startTime).toBeUndefined();
   });
   it('refuses to schedule an uncommitted task and never saves that text implicitly', () => {
-    expect(() => planCommit(current, baseline, { taskId: 'old', date: '2026-11-18', startTime: '09:00' }, stamp, id)).toThrow(/Enter|回车/);
+    expect(() => planCommit(current, baseline, { taskId: 'old', date: '2026-11-18', startTime: '09:00' }, stamp, id)).toThrow(/自动保存/);
   });
   it('links the committed task without changing it and keeps memos', () => {
     const result = planCommit(baseline, baseline, { taskId: 'old', date: '2026-11-18', startTime: '09:30', endTime: '10:30' }, stamp, id);
