@@ -6,7 +6,9 @@ import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntr
 import { buildChatExtractionInput, previewChatEvents } from '../chatExtraction';
 import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
 import type { DailyMemoSchedules } from '../memoSchedule';
-import { chatImageLimits, unpackChatImages, validateChatImages } from '../chatImportImages';
+import { validateChatImages } from '../chatImportImages';
+import { isScheduleDocument, readScheduleDocument, scheduleDocumentAccept, unpackScheduleDrop, validateScheduleDocuments } from '../scheduleDocuments';
+import { mergeSchedulePreviews, scheduleTextLimit, splitScheduleText } from '../scheduleText';
 import './chatImport.css';
 import type { CaptureSeed } from './CapturePanel';
 
@@ -57,10 +59,12 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
   const [preview, setPreview] = useState<PreviewRow[]>([]);
   const [layoutChoices, setLayoutChoices] = useState<ChatLayouts>({});
   const [images, setImages] = useState<File[]>(seed?.files ?? []);
-  const canExtract = !busy && !downloadingModel && Boolean(reference) && (text.trim().length > 0 || images.length > 0);
+  const [documents, setDocuments] = useState<File[]>([]);
+  const canExtract = !busy && !downloadingModel && Boolean(reference) && (text.trim().length > 0 || images.length > 0 || documents.length > 0);
   const imageQueue = useRef<File[]>(seed?.files ?? []);
   const zone = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const documentPicker = useRef<HTMLInputElement>(null);
   const processing = useRef(false);
   const active = useRef<Extraction | undefined>(undefined);
   const cancelWait = useRef<Promise<unknown> | undefined>(undefined);
@@ -117,45 +121,72 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     setSourceSnapshot('');
     setPreview([]);
     setLayoutChoices({});
-    setMessage(images.length ? '正在本机识别截图…' : '正在用本地千问提取关键事项…');
+    setMessage(documents.length ? '正在本机读取文档…' : images.length ? '正在本机识别截图…' : '正在用本地千问提取关键事项…');
     try {
-      let source = await expandScheduleLinks(text, request.controller.signal);
+      const signal = request.controller.signal;
+      let source = await expandScheduleLinks(text, signal);
       if (!current()) return;
       const queued = imageQueue.current;
       if (queued.length) {
         const { readChatScreenshots } = await import('../chatOcr');
-        const recognized = await readChatScreenshots(queued, (current, total) => {
-          if (active.current === request && mounted.current) setMessage('正在识别截图 ' + current + '/' + total + '…');
-        }, request.controller.signal);
+        const recognized = await readChatScreenshots(queued, (index, total) => {
+          if (current()) setMessage('正在识别截图 ' + index + '/' + total + '…');
+        }, signal);
         if (!current()) return;
         source = [source.trim(), ...recognized.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
           .filter(Boolean).join('\n\n');
-        if (source.length > 12_000) throw Error('本批文字和截图超过 12,000 字，请移除部分截图或缩短文字后重试。');
       }
-      if (!current()) return;
-      setSourceSnapshot(source);
-      setMessage('正在用本地千问提取关键事项…');
-      const input = buildChatExtractionInput(source, reference);
-      request.native = true;
-      let output: string;
-      let localFallback = false;
-      try {
-        output = await invoke<string>('extract_chat_events', { input, requestId: request.requestId });
-      } catch (cause) {
-        if (!current()) return;
-        output = '{"events":[]}';
-        if (!previewChatEvents(output, source, reference).length) throw cause;
-        localFallback = true;
+      const sources: { name?: string; text: string }[] = source.trim() ? [{ text: source }] : [];
+      let characters = source.length;
+      for (const file of documents) {
+        setMessage('正在读取 ' + file.name + '…');
+        try {
+          const text = await readScheduleDocument(file, signal);
+          if (!current()) return;
+          sources.push({ name: file.name, text });
+          characters += text.length;
+        } catch (cause) {
+          throw Error(file.name + ' · ' + (cause instanceof Error ? cause.message : '无法读取文档。'));
+        }
+        if (characters > scheduleTextLimit) break;
       }
-      if (!current()) return;
-      const entries = previewChatEvents(output, source, reference);
+      if (characters > scheduleTextLimit) throw Error('本批正文超过 48,000 字，请分批导入。');
+      setSourceSnapshot(sources.map(source => source.name ? '【文档 ' + source.name + '】\n' + source.text : source.text).join('\n\n'));
+      const chunks = sources.flatMap(source => splitScheduleText(source.text).map(text => ({ text, name: source.name })));
+      const collected: ChatPreview[] = [];
+      let failed = 0;
+      let lastError: unknown;
+      for (const [index, chunk] of chunks.entries()) {
+        setMessage(chunks.length > 1 ? `正在本机提取第 ${index + 1}/${chunks.length} 段…` : '正在用本地千问提取关键事项…');
+        let matches: ChatPreview[];
+        try {
+          const input = buildChatExtractionInput(chunk.text, reference);
+          request.native = true;
+          const output = await invoke<string>('extract_chat_events', { input, requestId });
+          if (!current()) return;
+          matches = previewChatEvents(output, chunk.text, reference);
+        } catch (cause) {
+          if (!current()) return;
+          failed++;
+          lastError = cause;
+          matches = previewChatEvents('{"events":[]}', chunk.text, reference);
+        } finally {
+          request.native = false;
+        }
+        collected.push(...matches.map(entry => chunk.name ?
+          { ...entry, sourceText: [chunk.name, entry.sourceText].filter(Boolean).join('\n') } : entry));
+      }
+      const entries = mergeSchedulePreviews(collected);
+      if (!entries.length && failed) throw lastError;
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
         quadrant: seed?.source && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
         date: entry.date ?? reference, period: entry.period ?? 'afternoon',
         suggestedDate: !entry.date, suggestedPeriod: !entry.period,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
-      setMessage(entries.length ? (localFallback ? '模型暂不可用，已从原文提取 ' : '已提取 ') + entries.length + ' 条事项，等待确认。' : '没有找到可安排的事项。请核对「本批提取原文」。');
+      setMessage(entries.length ? `已提取 ${entries.length} 条事项，等待确认。` +
+        (failed ? ` 模型暂不可用（${failed} 段），这些段落仅保留可直接识别的结果，请核对原文。` : '') :
+        '没有找到可安排的事项。请核对「本批提取原文」。');
     } catch (cause) {
       if (current()) setMessage(typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '提取失败，请重试。');
     } finally {
@@ -166,31 +197,41 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       }
     }
   };
-  const addImages = (files: File[]) => {
+  const addFiles = (files: File[]) => {
     try {
-      const batch = [...imageQueue.current, ...files];
-      validateChatImages(batch);
-      updateImages(batch);
-      setMessage('已添加 ' + batch.length + ' 张截图，等待提取。');
+      const newDocuments = files.filter(isScheduleDocument);
+      const nextImages = [...imageQueue.current, ...files.filter(file => !isScheduleDocument(file))];
+      const nextDocuments = [...documents, ...newDocuments];
+      validateScheduleDocuments(nextDocuments);
+      validateChatImages(nextImages);
+      updateImages(nextImages);
+      setDocuments(nextDocuments);
+      setMessage('已添加 ' + nextDocuments.length + ' 份文档、' + nextImages.length + ' 张截图，等待提取。');
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : '无法添加截图。');
+      setMessage(cause instanceof Error ? cause.message : '无法添加文件。');
     }
+  };
+  const updateText = (value: string) => {
+    if (value.length > scheduleTextLimit) {
+      setMessage('每批最多导入 48,000 字，请分批添加。');
+      return;
+    }
+    setText(value);
   };
   const addText = (value: string) => {
     if (processing.current || !value.trim()) return;
     const next = [text.trim(), value.trim()].filter(Boolean).join('\n\n');
-    if (next.length > 12_000) { setMessage('每次最多导入 12,000 字，请分批添加。'); return; }
-    setText(next);
+    updateText(next);
   };
   const readNativeDrop = async (id: string) => {
     if (processing.current) return;
     processing.current = true;
     setBusy(true);
     try {
-      const files = unpackChatImages(await invoke<ArrayBuffer>('take_chat_screenshots', { id }));
-      if (mounted.current) addImages(files);
+      const files = unpackScheduleDrop(await invoke<ArrayBuffer>('take_chat_import_files', { id }));
+      if (mounted.current) addFiles(files);
     } catch (cause) {
-      if (mounted.current) setMessage(typeof cause === 'string' ? cause : '无法读取拖入的截图。');
+      if (mounted.current) setMessage(typeof cause === 'string' ? cause : '无法读取拖入的文件。');
     } finally {
       processing.current = false;
       if (mounted.current) setBusy(false);
@@ -268,13 +309,13 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       onDrop={event => {
         event.preventDefault();
         if (processing.current) return;
-        if (event.dataTransfer.files.length) addImages(Array.from(event.dataTransfer.files));
+        if (event.dataTransfer.files.length) addFiles(Array.from(event.dataTransfer.files));
         else addText(event.dataTransfer.getData('text/plain') || event.dataTransfer.getData('text/uri-list').split(/\r?\n/).filter(line => !line.startsWith('#')).join('\n'));
       }}
       onPaste={event => {
         if (processing.current) return;
         const files = Array.from(event.clipboardData.files);
-        if (files.length) { event.preventDefault(); addImages(files); }
+        if (files.length) { event.preventDefault(); addFiles(files); }
         else if (!(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLInputElement) &&
           event.clipboardData.getData('text/plain').trim()) {
           event.preventDefault();
@@ -285,15 +326,15 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         <h3><label htmlFor="chat-source">聊天内容</label></h3>
         <span className="chat-local">本机提取</span>
       </div>
-      <p className="chat-help" id="chat-source-help">粘贴文字或聊天记录。公开网页链接独占一行，点击提取时读取正文。也可拖入或粘贴最多 {chatImageLimits.count} 张截图。按 Enter 提取，Shift+Enter 换行。</p>
+      <p className="chat-help" id="chat-source-help">支持粘贴长文、独占一行的网页链接，或拖入 Word（DOCX）、文本型 PDF、TXT、MD、CSV 和截图。正文最多 48,000 字，长文自动分段。按 Enter 提取，Shift+Enter 换行。</p>
       <details className="chat-help">
         <summary>配置本机识别</summary>
         <p>已安装离线版可直接提取。首次使用标准版，请先安装并启动 Ollama，再按需下载模型。</p>
         <button type="button" className="chat-quiet" onClick={() => void invoke('open_task_link', { url: 'https://ollama.com/download/windows' }).catch(error => setMessage(String(error)))}>打开 Ollama 下载页</button>
         <button type="button" className="chat-quiet" disabled={busy || downloadingModel} onClick={() => void downloadModel()}>{downloadingModel ? '模型下载中…' : '下载 Qwen3.5 4B'}</button>
       </details>
-      <textarea id="chat-source" aria-label="聊天文字" aria-describedby="chat-source-help" placeholder="例如：下周一下午两点开会，周五前交材料。" rows={4} maxLength={12000} value={text}
-        disabled={busy} onChange={event => setText(event.target.value)}
+      <textarea id="chat-source" aria-label="聊天文字" aria-describedby="chat-source-help" placeholder="例如：下周一下午两点开会，周五前交材料。" rows={4} value={text}
+        disabled={busy} onChange={event => updateText(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
@@ -304,7 +345,13 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         <input ref={picker} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
-          if (files.length) addImages(files);
+          if (files.length) addFiles(files);
+        }} />
+        <button type="button" className="chat-button" disabled={busy} onClick={() => documentPicker.current?.click()}>＋ 选择文档</button>
+        <input ref={documentPicker} type="file" hidden multiple accept={scheduleDocumentAccept} onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = '';
+          if (files.length) addFiles(files);
         }} />
         <button type="button" className="chat-button chat-primary" disabled={!canExtract} onClick={() => void extract()}>提取并预览</button>
         {busy && active.current && <button type="button" className="chat-button" onClick={() => void cancel()}>取消提取</button>}
@@ -314,6 +361,11 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
           <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={busy}
             onClick={() => updateImages(imageQueue.current.filter((_, position) => position !== index))}>移除</button></li>)}
+      </ul>}
+      {documents.length > 0 && <ul className="chat-import-images" aria-label="待提取文档">
+        {documents.map((file, index) => <li key={index}><span>{file.name}</span>
+          <button type="button" aria-label={'移除文档 ' + (index + 1)} disabled={busy}
+            onClick={() => setDocuments(current => current.filter((_, position) => position !== index))}>移除</button></li>)}
       </ul>}
       <div className="chat-source-footer">
         <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
@@ -352,7 +404,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
               <option value="agenda">日程</option>{quadrants.map(q => <option key={q} value={q}>四宫格 · {quadrantNames[q]}</option>)}
             </select></label>
             {entry.quadrant && <label><input type="checkbox" checked={!!entry.includeAgenda} onChange={event => patch(entry.id, {includeAgenda:event.target.checked})} />同时加入日程</label>}
-            <label>日期 <input type="date" value={entry.date ?? ''} onChange={event =>
+            <label>{entry.deadline ? '截止日期' : '日期'} <input type="date" value={entry.date ?? ''} onChange={event =>
               patch(entry.id, { date: event.target.value || undefined, suggestedDate: false })} /></label>
             <div className="chat-time-modes" role="group" aria-label="时段模式">
               <button type="button" className="chat-button" aria-pressed={timeMode === 'periods'}

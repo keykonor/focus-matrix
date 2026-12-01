@@ -51,32 +51,50 @@ pub fn take_dropped_files(app:tauri::AppHandle,state:tauri::State<'_,DropState>,
 }
 
 #[tauri::command]
-pub fn take_chat_screenshots(state: tauri::State<'_, DropState>, id: String) -> Result<tauri::ipc::Response, String> {
+pub fn take_chat_import_files(
+    state: tauri::State<'_, DropState>,
+    id: String,
+) -> Result<tauri::ipc::Response, String> {
+    read_chat_import_files(state.take(&id)?).map(tauri::ipc::Response::new)
+}
+
+fn read_chat_import_files(paths: Vec<PathBuf>) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
-    const BATCH_LIMIT: usize = 32 * 1024 * 1024;
-    let paths = state.take(&id)?;
-    if paths.is_empty() || paths.len() > 8 { return Err("每批最多添加 8 张截图".into()); }
-    let mut packet = Vec::new();
-    let mut total = 0;
-    for path in paths {
-        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default().to_ascii_lowercase();
-        if !["png", "jpg", "jpeg", "webp"].contains(&extension.as_str()) {
-            return Err("请选择 PNG、JPEG 或 WebP 截图".into());
-        }
-        if !fs::metadata(&path).map_err(|_| "无法读取截图")?.is_file() { return Err("请选择截图文件".into()); }
-        let file = fs::File::open(path).map_err(|_| "无法读取截图")?;
-        let metadata = file.metadata().map_err(|_| "无法读取截图")?;
-        if !metadata.is_file() || metadata.len() > IMAGE_LIMIT { return Err("请选择不超过 10 MB 的截图".into()); }
-        let start = packet.len();
-        packet.extend_from_slice(&[0; 4]);
-        let size = file.take(IMAGE_LIMIT + 1).read_to_end(&mut packet).map_err(|_| "无法读取截图")?;
-        if size == 0 || size as u64 > IMAGE_LIMIT { return Err("截图为空或超过 10 MB".into()); }
-        total += size;
-        if total > BATCH_LIMIT { return Err("每批截图合计不能超过 32 MB".into()); }
-        packet[start..start + 4].copy_from_slice(&(size as u32).to_le_bytes());
+    const IMAGE_LIMIT: usize = 10 * 1024 * 1024;
+    const BATCH_LIMIT: usize = 48 * 1024 * 1024;
+    if paths.is_empty() || paths.len() > 12 {
+        return Err("每批最多添加 8 张截图和 4 份文档。".into());
     }
-    Ok(tauri::ipc::Response::new(packet))
+    let mut packet = Vec::new();
+    let mut images = 0;
+    let mut documents = 0;
+    for path in paths {
+        let name = path.file_name().and_then(|value| value.to_str()).ok_or("文件名无法读取。")?;
+        let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let limit = match extension.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" => { images += 1; IMAGE_LIMIT }
+            "docx" | "pdf" | "txt" | "md" | "csv" => { documents += 1; LIMIT }
+            _ => return Err("导入支持 DOCX、PDF、TXT、MD、CSV 或截图。".into()),
+        };
+        if images > 8 || documents > 4 { return Err("每批最多添加 8 张截图和 4 份文档。".into()); }
+        let file = fs::File::open(&path).map_err(|_| "无法读取拖入的文件。")?;
+        let metadata = file.metadata().map_err(|_| "无法读取拖入的文件。")?;
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > limit as u64 {
+            return Err("文件为空或超过大小上限（截图 10 MB，文档 20 MB）。".into());
+        }
+        let start = packet.len();
+        packet.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        packet.extend_from_slice(&[0; 4]);
+        packet.extend_from_slice(name.as_bytes());
+        let remaining = BATCH_LIMIT.saturating_sub(packet.len());
+        let max_bytes = limit.min(remaining);
+        let size = file.take(max_bytes as u64 + 1).read_to_end(&mut packet).map_err(|_| "无法读取拖入的文件。")?;
+        if size == 0 || size > max_bytes {
+            return Err("文件为空、超过大小上限，或本批文件合计超过 48 MB。".into());
+        }
+        packet[start + 4..start + 8].copy_from_slice(&(size as u32).to_le_bytes());
+    }
+    Ok(packet)
 }
 #[cfg(windows)]
 #[link(name="user32")]

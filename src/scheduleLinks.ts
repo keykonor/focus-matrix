@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { scheduleTextLimit } from './scheduleText';
 
 interface Article { url: string; html: boolean; body: string }
 
@@ -25,7 +26,7 @@ export async function expandScheduleLinks(source: string, signal: AbortSignal) {
     const text = articleText(article);
     if (!text) throw Error('网页没有可读取的正文，请粘贴相关段落或截图。');
     sections.push('【网页 ' + article.url + '】\n' + text);
-    if (sections.join('\n\n').length > 12000) throw Error('本批正文超过 12,000 字，请复制所需段落后提取。');
+    if (sections.join('\n\n').length > scheduleTextLimit) throw Error('本批正文超过 48,000 字，请分批导入。');
   }
   return sections.join('\n\n');
 }

@@ -56,7 +56,8 @@ export function confirmChatEntry(preview: ChatPreview): ChatEntry | undefined {
   const metadata = { description: value, ...(start && { startTime: start }), ...(end && { endTime: end }),
     ...(deadline && start && { deadline }), ...(sourceText && { sourceText }) };
   if (timeMode === 'periods' || (!timeMode && (hour === undefined || minute === undefined))) {
-    return period ? { date, period, text: value, ...metadata } : undefined;
+    const description = deadline && !start && !value.includes('截止') ? value + '（截止）' : value;
+    return period ? { date, period, text: description, ...metadata, description } : undefined;
   }
   if (hour === undefined || !start || (endTime && !deadline && !end)) return;
   const time = deadline ? start + ' 前' : end ? start + '–' + end : start;

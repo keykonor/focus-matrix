@@ -68,6 +68,11 @@ mockIPC(async (command, payload) => {
     if (paused.has(command)) await new Promise<void>((resolve, reject) => {
       waiting.set(command, [...(waiting.get(command) ?? []), { resolve, reject }]);
     });
+    const documentEvents = sessionStorage.getItem('chat-check-document-events');
+    if (documentEvents && typeof payload?.input === 'string') {
+      const { source } = JSON.parse(payload.input);
+      return JSON.stringify({ events: JSON.parse(documentEvents).filter((event: { source: string }) => source.includes(event.source)) });
+    }
     const fixture = sessionStorage.getItem('chat-check-model-output');
     if (!fixture) throw Error('Missing chat extraction fixture');
     return fixture;

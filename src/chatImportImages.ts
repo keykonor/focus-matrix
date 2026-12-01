@@ -10,21 +10,3 @@ export function validateChatImages(files: readonly File[]): void {
   }
   if (files.reduce((bytes, file) => bytes + file.size, 0) > batchBytes) throw Error('每批截图合计不能超过 32 MB。');
 }
-
-export function unpackChatImages(buffer: ArrayBuffer): File[] {
-  if (buffer.byteLength > chatImageLimits.batchBytes + chatImageLimits.count * 4) throw Error('截图批次过大。');
-  const view = new DataView(buffer);
-  const files: File[] = [];
-  for (let offset = 0; offset < buffer.byteLength;) {
-    if (buffer.byteLength - offset < 4 || files.length >= chatImageLimits.count) throw Error('截图数据不完整。');
-    const size = view.getUint32(offset, true);
-    offset += 4;
-    if (!size || size > buffer.byteLength - offset || size > chatImageLimits.fileBytes) throw Error('截图数据不完整。');
-    // The browser decoder detects the image format from the bytes.
-    files.push(new File([buffer.slice(offset, offset + size)], '拖入截图 ' + (files.length + 1) + '.png'));
-    offset += size;
-  }
-  if (!files.length) throw Error('未读取到截图。');
-  validateChatImages(files);
-  return files;
-}

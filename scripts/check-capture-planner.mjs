@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { extname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'vite';
+import { strToU8, zipSync } from 'fflate';
 
 const port = async () => {
   const server = createServer();
@@ -29,7 +30,7 @@ const server = createHttpServer(async (request, response) => {
   if (!path.startsWith(site + '\\')) { response.writeHead(403).end(); return; }
   try {
     const content = await readFile(path);
-    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' })[extname(path)] ?? 'application/octet-stream' });
+    response.writeHead(200, { 'Content-Type': ({ '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' })[extname(path)] ?? 'application/octet-stream' });
     response.end(content);
   } catch { response.writeHead(404).end(); }
 });
@@ -298,6 +299,62 @@ try {
   await wait("JSON.stringify(window.interactionCheck.chatInputs.at(-1)).includes('明天下午三点开会')");
   assert.equal(await evaluate("JSON.stringify(window.interactionCheck.chatInputs.at(-1)).includes('不得提取')"),false);
   check('Public link fixture contributes visible article text to extraction');
+  await regression('DOCX, PDF, TXT and long pasted text produce calendar entries with dates, hours and venues', async () => {
+    await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
+    await click('.chat-back');
+    await click('.import-button');
+    const entries = [
+      { kind:'event', title:'复盘会议', source:'2026年12月3日16:30在会议室A举行复盘会议', time:'16:30', location:'会议室A' },
+      { kind:'event', title:'工作汇报', source:'2026年12月6日14:30在三楼会议室开展工作汇报', time:'14:30', location:'三楼会议室' },
+      { kind:'event', title:'Review', source:'Review at Lab 5 on 2026-12-04 16:00', time:'16:00', location:'Lab 5' },
+      { kind:'deadline', title:'提交情况报告', source:'提交情况报告截止:2026年12月7日' },
+    ];
+    await evaluate(`sessionStorage.setItem('chat-check-document-events', ${JSON.stringify(JSON.stringify(entries))})`);
+    const docx = zipSync({'word/document.xml':strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+entries[1].source+'</w:t></w:r></w:p></w:body></w:document>')});
+    const stream = 'BT /F1 12 Tf 30 700 Td ('+entries[2].source+') Tj ET';
+    const pdfObjects = [
+      '<</Type /Catalog /Pages 2 0 R>>', '<</Type /Pages /Kids [3 0 R] /Count 1>>',
+      '<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources <</Font <</F1 4 0 R>>>> /Contents 5 0 R>>',
+      '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>',
+      '<</Length '+stream.length+'>>\nstream\n'+stream+'\nendstream',
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = pdfObjects.map((object, index) => {
+      const offset = pdf.length;
+      pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+      return String(offset).padStart(10, '0')+' 00000 n \n';
+    });
+    const xref = pdf.length;
+    pdf += 'xref\n0 6\n0000000000 65535 f \n'+offsets.join('')+'trailer <</Size 6 /Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF\n';
+    const documents = [
+      {name:'安排.docx', data:Buffer.from(docx).toString('base64')},
+      {name:'review.pdf', data:Buffer.from(pdf).toString('base64')},
+      {name:'通知.txt', data:Buffer.from(entries[3].source).toString('base64')},
+    ];
+    await evaluate(`(() => {
+      const input = document.querySelector('.chat-import-zone input[accept*=".docx"]');
+      const transfer = new DataTransfer();
+      for (const file of ${JSON.stringify(documents)}) transfer.items.add(new File([Uint8Array.from(atob(file.data), c => c.charCodeAt(0))], file.name));
+      input.files = transfer.files; input.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await type('#chat-source', ('不包含日程的说明。'.repeat(40)+'\n').repeat(40)+entries[0].source);
+    const before=await saved();
+    await click('.chat-import-zone .chat-primary');
+    await wait("document.querySelectorAll('.chat-preview-title').length===4");
+    assert.ok(await evaluate("document.querySelector('.chat-import-preview').textContent.includes('截止日期')"));
+    assert.deepEqual(await saved(),before,'file extraction is preview only');
+    await click('.chat-preview-actions .chat-primary');
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(event=>event.text.includes('提交情况报告（截止）'))");
+    const added=(await saved()).agenda.events.slice(before.agenda.events.length);
+    assert.deepEqual(added.map(event=>[event.date,event.startTime,event.text]), [
+      ['2026-12-03','16:30','复盘会议 · 地点 会议室A'], ['2026-12-06','14:30','工作汇报 · 地点 三楼会议室'],
+      ['2026-12-04','16:00','Review · 地点 Lab 5'], ['2026-12-07',undefined,'提交情况报告（截止）'],
+    ]);
+    assert.ok(added[1].sourceText.includes('安排.docx'));
+    assert.ok(added[2].sourceText.includes('review.pdf'));
+    await evaluate("sessionStorage.removeItem('chat-check-document-events')");
+  });
+
   await regression('Small windows use the original layout and resizing keeps the selected date', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 720, height: 480, deviceScaleFactor: 1, mobile: false });
     await send('Page.reload');

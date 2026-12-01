@@ -53,13 +53,13 @@ function sourceClockTimes(source: string): Set<string> {
     if (hour >= 0 && hour < 24 && minute >= 0 && minute < 60) times.add(chatTimeLabel(hour, minute));
   };
   for (const clause of source.normalize('NFKC').split(/[\n，,。！？；!?;]/)) {
-    const text = clause.replace(/[ \t]/g, '').replace(/([日号])晚(?=[\d零一二两三四五六七八九十])/g, '$1晚上');
-    for (const match of text.matchAll(/(?<!\d)(?:(上午|早上|凌晨|中午|下午|晚上|傍晚))?(\d{1,2}):(\d{2})(?!\d)/g)) {
+    const text = clause.replace(/([日号])晚(?=\s*[\d零一二两三四五六七八九十])/g, '$1晚上');
+    for (const match of text.matchAll(/(?<!\d)(?:(上午|早上|凌晨|中午|下午|晚上|傍晚)\s*)?(\d{1,2})\s*:\s*(\d{2})(?!\d)/g)) {
       let hour = Number(match[2]);
       if (hour < 12 && /中午|下午|晚上|傍晚/.test(match[1] ?? '')) hour += 12;
       add(hour, Number(match[3]));
     }
-    for (const match of text.matchAll(/([零一二两三四五六七八九十\d]{1,3})[点時时](?:(半)|([零一二两三四五六七八九十\d]{1,3})分?)?/g)) {
+    for (const match of text.matchAll(/([零一二两三四五六七八九十\d]{1,3})\s*[点時时]\s*(?:(半)|([零一二两三四五六七八九十\d]{1,3})分?)?/g)) {
       let hour = spokenNumber(match[1]);
       const prefix = text.slice(0, match.index);
       const periods = [...prefix.matchAll(/凌晨|早上|上午|中午|下午|傍晚|晚上|今晚|明晚/g)];
@@ -98,12 +98,12 @@ function offsetDate(base: Date, days: number) {
 }
 
 function dateEvidence(source: string, reference?: string): string | undefined {
-  const text = compact(source);
+  const text = source.normalize('NFKC');
   const base = reference ? dateFromKey(reference) : undefined;
-  const explicit = [...text.matchAll(/(?<!\d)(?:(\d{4})[年./-])?(\d{1,2})(?:月|[./-])(\d{1,2})(?:[日号]|(?=$|[^\d.:]))/g)]
+  const explicit = [...text.matchAll(/(?<!\d)(?:(\d{4})\s*[年./-]\s*)?(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})(?:\s*[日号]|(?=$|[^\d.:]))/g)]
     // “日期:11月17日” is a date. The minute field in “15:15-17” is not.
-    .filter(match => !/\d:$/.test(text.slice(Math.max(0, match.index - 2), match.index)));
-  const days = [...text.matchAll(/(?<![\d星])(?<!星期)(\d{1,2})[日号]/g)]
+    .filter(match => !/\d\s*:\s*$/.test(text.slice(0, match.index)));
+  const days = [...text.matchAll(/(?<![\d星])(?<!星期)(\d{1,2})\s*[日号]/g)]
     .filter(match => !explicit.some(date => match.index >= date.index && match.index < date.index + date[0].length));
   const tokens = [...text.matchAll(/大前天|大后天|前天|昨天|昨晚|今天|今早|今晚|明天|明早|明晚|后天|(上上|上|本|这|下下|下)?(?:周|星期)([一二三四五六日天])/g)];
   if (explicit.length + days.length > 1) return undefined;
@@ -251,8 +251,8 @@ function labeledDeadline(evidence: string, reference?: string): ChatPreview | un
   // expression and a description so ordinary prose cannot become a deadline.
   const match = evidence.normalize('NFKC').match(/^(.{1,150}?)\s*(?:dd[lI]|截止(?:时间)?)\s*[:：为]?\s*(.+)$/i);
   if (!match) return;
-  const schedule = compact(match[2]);
-  if (!/^(?:(?:\d{4}[年./-])?\d{1,2}[月./-]\d{1,2}|\d{1,2}[日号]|今[天早晚]|明[天早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天])/.test(schedule)) return;
+  const schedule = match[2].trim();
+  if (!/^(?:(?:\d{4}[年./-])?\d{1,2}[月./-]\d{1,2}|\d{1,2}[日号]|今[天早晚]|明[天早晚]|后天|(?:本|这|下)?(?:周|星期)[一二三四五六日天])/.test(compact(schedule))) return;
   let date = dateEvidence(schedule, reference);
   const midnight = /(?:[日号]|今晚|明晚)(?:夜里|晚上|晚)?(?:午夜|(?:十二|12)点(?:整)?|24:00)(?:前|截止)?$/.test(schedule) &&
     !/(?:[日号])(?:早|上午|中午|下午)/.test(schedule);

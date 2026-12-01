@@ -1,3 +1,4 @@
+import { splitScheduleText, mergeSchedulePreviews } from './scheduleText';
 import { describe, expect, it } from 'vitest';
 import { buildChatExtractionInput, previewChatEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
@@ -211,5 +212,29 @@ describe('local model chat extraction', () => {
         preparation: '带纸质方案。推理：根据通知推算日期。' },
     ] }), '11月14日到会议室评审方案，带纸质方案。');
     expect(entry.text).toBe('评审方案 · 地点 会议室 · 准备 带纸质方案');
+  });
+});
+
+describe('extracting schedules from long notices', () => {
+  it('keeps whitespace between an ISO date and its clock time', () => {
+    const source = 'Review at Lab 5 on 2026-12-04 16:00';
+    const output = JSON.stringify({events:[{kind:'event', title:'Review', source, time:'16:00', location:'Lab 5'}]});
+    expect(previewChatEvents(output, source, '2026-12-01')[0]).toMatchObject({
+      date:'2026-12-04', hour:16, minute:0, text:'Review · 地点 Lab 5',
+    });
+  });
+
+  it('keeps the final section and repeats nearby context across chunk boundaries', () => {
+    const source = ('这段通知背景不是日程安排。'.repeat(20) + '\n').repeat(75) + '12月8日 15:00 在会议室复盘';
+    const chunks = splitScheduleText(source);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.at(-1)).toContain('12月8日 15:00 在会议室复盘');
+    expect(chunks.every(chunk => chunk.length <= 6000)).toBe(true);
+    expect(chunks[1]).toContain(chunks[0].slice(-100));
+  });
+
+  it('removes repeated results from chunk overlap and preserves different times', () => {
+    const entry = { text: '复盘 · 地点 会议室', date: '2026-12-08', hour: 15, minute: 0 };
+    expect(mergeSchedulePreviews([entry, {...entry}, {...entry, hour: 16}])).toHaveLength(2);
   });
 });

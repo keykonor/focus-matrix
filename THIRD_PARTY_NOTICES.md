@@ -28,3 +28,7 @@ not a substitute for the upstream license files.
 
 Windows file/text drop registration is adapted from Wry (MIT). The upstream
 notice is retained at licenses/wry-MIT.txt.
+
+PDF text extraction uses Mozilla PDF.js (Apache-2.0). The bundled CMaps and
+standard fonts carry their upstream notices under `pdf-text/`. DOCX text
+extraction uses fflate (MIT), with its license under `licenses/fflate-MIT.txt`.
