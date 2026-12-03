@@ -192,6 +192,50 @@ describe('local model chat extraction', () => {
     expect(entry).toMatchObject({ date: '2027-01-01', hour: 20 });
   });
 
+  it.each([
+    '2026-12-08\n项目复盘\n15:00 开始\n第二会议室',
+    '项目复盘\n2026年12月8日\n时间：15:00\n第二会议室',
+  ])('keeps the standalone date in a single structured notice', source => {
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '项目复盘', time: '15:00', source: '项目复盘' }] });
+    const [entry] = previewChatEvents(output, source, '2026-12-03');
+    expect(entry).toMatchObject({ date: '2026-12-08', hour: 15, minute: 0 });
+    expect(entry.sourceText).toContain(source.split('\n').find(line => line.startsWith('2026')));
+  });
+
+  it.each([
+    '2026-12-08\n\n项目复盘\n15:00 开始',
+    '[2026-12-08]\n项目复盘\n15:00 开始',
+    '2026-12-08\n项目复盘\n15:00 开始\n2026-12-09',
+    '2026-12-08\n项目复盘\n15:00 发给项目群',
+  ])('leaves the date for confirmation when the standalone row cannot be bound', source => {
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '项目复盘', date: '2026-12-08', time: '15:00', source: '项目复盘' }] });
+    expect(previewChatEvents(output, source, '2026-12-03')[0].date).toBeUndefined();
+  });
+
+  it.each([
+    ['一刻', '15:15', 15],
+    ['三刻', '15:45', 45],
+  ])('recognizes a Chinese quarter-hour expression', (phrase, time, minute) => {
+    const source = '下周五下午三点' + phrase + '开项目复盘。';
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '项目复盘', time, source }] });
+    expect(previewChatEvents(output, source, '2026-12-03')[0])
+      .toMatchObject({ date: '2026-12-11', hour: 15, minute });
+  });
+
+  it.each(['【原消息 2026-11-30】', '【2026-11-30 原消息】'])('anchors relative dates to the original forwarded message', header => {
+    const source = header + '\n明天09:30开项目复盘。';
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '项目复盘', time: '09:30', source }] });
+    expect(previewChatEvents(output, source, '2026-12-03')[0])
+      .toMatchObject({ date: '2026-12-01', hour: 9, minute: 30 });
+  });
+
+  it('keeps a forwarded relative date unresolved when the sending date is unknown', () => {
+    const source = '这是旧转发，没保留发送日期。明天09:30开项目复盘。';
+    const output = JSON.stringify({ events: [{ kind: 'event', title: '项目复盘', time: '09:30', source }] });
+    expect(previewChatEvents(output, source, '2026-12-03')[0])
+      .toMatchObject({ date: undefined, hour: 9, minute: 30 });
+  });
+
   it('shows one short task description for a repeated generic deadline', () => {
     const [entry] = previewChatEvents(JSON.stringify({ events: [
       { kind: 'deadline', title: '72 小时期限', date: '2026-11-14', preparation: '72 小时内完成' },

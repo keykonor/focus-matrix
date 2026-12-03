@@ -59,14 +59,15 @@ function sourceClockTimes(source: string): Set<string> {
       if (hour < 12 && /中午|下午|晚上|傍晚/.test(match[1] ?? '')) hour += 12;
       add(hour, Number(match[3]));
     }
-    for (const match of text.matchAll(/([零一二两三四五六七八九十\d]{1,3})\s*[点時时]\s*(?:(半)|([零一二两三四五六七八九十\d]{1,3})分?)?/g)) {
+    for (const match of text.matchAll(/([零一二两三四五六七八九十\d]{1,3})\s*[点時时]\s*(?:(半)|([零一二两三四五六七八九十\d]{1,3})(?:\s*(刻)|分)?)?/g)) {
       let hour = spokenNumber(match[1]);
       const prefix = text.slice(0, match.index);
       const periods = [...prefix.matchAll(/凌晨|早上|上午|中午|下午|傍晚|晚上|今晚|明晚/g)];
       const period = periods.at(-1)?.[0];
       if (hour < 12 && !period) continue;
       if (hour < 12 && period && /中午|下午|傍晚|晚上|今晚|明晚/.test(period)) hour += 12;
-      add(hour, match[2] ? 30 : match[3] ? spokenNumber(match[3]) : 0);
+      const minute = match[2] ? 30 : match[3] ? spokenNumber(match[3]) : 0;
+      add(hour, match[4] ? minute * 15 : minute);
     }
   }
   return times;
@@ -78,6 +79,10 @@ const relativeDays = {
 };
 const chatDateHeader = /^\[?(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?(?:\s+\d{1,2}\s*:\s*\d{2})?\]?$/;
 const inlineChatTimestamp = /^\[?(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?\s+\d{1,2}\s*:\s*\d{2}\]?\s+(?=.{0,20}(?:明[天早晚]|今[天早晚]|后天|前天|昨[天晚]|星期|周))/;
+
+const forwardedDateMarker = /【\s*(?:原(?:消息|通知)[\s:]+(\d{4}-\d{2}-\d{2})|(\d{4}-\d{2}-\d{2})\s+原(?:消息|通知))\s*】/g;
+const forwardedDateHeader = new RegExp('^' + forwardedDateMarker.source + '$');
+const unknownForwardedDate = /原(?:消息|通知)(?:发送)?(?:时间|日期)(?:不详|未知)|(?:没保留|未注明|没有)(?:原消息的)?(?:发送|消息)日期/;
 
 function exactDurationDeadline(source: string) {
   const match = source.normalize('NFKC').trim().match(
@@ -98,7 +103,7 @@ function offsetDate(base: Date, days: number) {
 }
 
 function dateEvidence(source: string, reference?: string): string | undefined {
-  const text = source.normalize('NFKC');
+  const text = source.normalize('NFKC').replace(forwardedDateMarker, '');
   const base = reference ? dateFromKey(reference) : undefined;
   const explicit = [...text.matchAll(/(?<!\d)(?:(\d{4})\s*[年./-]\s*)?(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})(?:\s*[日号]|(?=$|[^\d.:]))/g)]
     // “日期:11月17日” is a date. The minute field in “15:15-17” is not.
@@ -134,6 +139,17 @@ function sourceClauses(source: string, reference?: string) {
   return source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
     if (/^【截图 \d+】$/.test(line.trim())) { base = reference; section++; return []; }
     const trimmed = line.trim();
+    const forwarded = trimmed.match(forwardedDateHeader);
+    if (forwarded) {
+      const key = forwarded[1] ?? forwarded[2];
+      base = isDateKey(key) ? key : undefined;
+      section++;
+      return [];
+    }
+    if (unknownForwardedDate.test(trimmed)) {
+      base = undefined;
+      section++;
+    }
     const header = trimmed.match(chatDateHeader) ?? trimmed.match(inlineChatTimestamp);
     if (header) {
       const key = [header[1], header[2].padStart(2, '0'), header[3].padStart(2, '0')].join('-');
@@ -157,6 +173,24 @@ function inferPeriod(source: string) {
 function uniqueValue<T>(values: (T | undefined)[]): T | undefined {
   const found = new Set(values.filter((value): value is T => value !== undefined));
   return found.size === 1 ? [...found][0] : undefined;
+}
+
+function structuredNoticeDate(source: string, title: string, time: string) {
+  const lines = source.normalize('NFKC').split(/\r?\n/).map(line => line.trim());
+  const dateIndex = uniqueValue(lines.flatMap((line, index) => chatDateHeader.test(line) ? [index] : []));
+  if (dateIndex === undefined) return;
+  const dateLine = lines[dateIndex];
+  // Brackets or a clock on this line identify a message timestamp.
+  if (/[\[\]:]/.test(dateLine)) return;
+  const titleBeforeDate = compact(lines[dateIndex - 1] ?? '') === compact(title);
+  const titleIndex = titleBeforeDate ? dateIndex - 1 : dateIndex + 1;
+  const clockIndex = Math.max(dateIndex, titleIndex) + 1;
+  const clockLine = lines[clockIndex] ?? '';
+  if (compact(lines[titleIndex] ?? '') !== compact(title) ||
+      !/^(?:(?:活动时间|会议时间|开始时间|时间)\s*:\s*)?\d{1,2}:\d{2}(?:\s*[-–—~到至]\s*\d{1,2}:\d{2})?(?:\s*开始)?$/.test(clockLine) ||
+      !sourceClockTimes(clockLine).has(time)) return;
+  const date = dateEvidence(dateLine);
+  if (date) return { date, evidence: lines.slice(Math.min(dateIndex, titleIndex), clockIndex + 1).join('\n') };
 }
 
 function writtenClockRange(text: string) {
@@ -332,6 +366,8 @@ export function previewChatEvents(output: string, source: string, reference?: st
       (proposedTime ? (evidenceTimes.has(proposedTime) || nearbyTimes.has(proposedTime) ? proposedTime : undefined)
         : range?.start ?? uniqueValue([...evidenceTimes]) ?? uniqueValue([...nearbyTimes]));
     const date = durationDeadline?.date ?? (labeled ? labeled.date : dateEvidence(evidence, base) ?? nearbyDate);
+    const notice = !date && !deadline && time && events.length === 1 && nearbyDates.size === 0
+      ? structuredNoticeDate(source, title, time) : undefined;
     const proposedEnd = clock(event.end) ?? (range?.start === time ? range?.end : undefined);
     const endTime = time && !deadline && proposedEnd && proposedEnd > time &&
       (evidenceTimes.has(proposedEnd) || nearbyTimes.has(proposedEnd)) ? proposedEnd : undefined;
@@ -339,9 +375,9 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const period = hour === undefined ? labeled?.period ?? inferPeriod(evidence) ?? uniqueValue(nearby.map(clause => inferPeriod(clause.text))) : chatPeriodForHour(hour);
     const text = [title, location && '地点 ' + location, address && original.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
-    previews.push({ date, period, hour,
+    previews.push({ date: date ?? notice?.date, period, hour,
       minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text,
-      sourceText: (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence) || undefined });
+      sourceText: (notice?.evidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence)) || undefined });
   }
   return bindNoticeSchedule(source, reference, previews, events);
 }
