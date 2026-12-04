@@ -669,11 +669,11 @@ export default function App() {
       </nav>} />
     <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} aria-label="导入信息">
       <header className="chat-import-heading">
-        <div><h2>导入信息</h2><nav className="import-modes" aria-label="导入方式">
-          <button type="button" className="chat-button" aria-pressed={!captureOpen} onClick={() => setCaptureOpen(false)}>图文与链接</button>
-          <button type="button" className="chat-button" aria-pressed={captureOpen} onClick={() => setCaptureOpen(true)}>快速记录</button>
-        </nav></div>
-        <button type="button" className="chat-button chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>← 返回{section === 'reader' ? '阅读' : '首页'}</button>
+        <h2>导入信息</h2>
+        <div className="chat-heading-actions">
+          <button type="button" className="chat-button" onClick={() => setCaptureOpen(!captureOpen)}>{captureOpen ? '返回提取' : '快速记录'}</button>
+          <button type="button" className="chat-button chat-quiet chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>取消</button>
+        </div>
       </header>
       <CapturePanel open={importOpen && captureOpen} today={today} contextDate={showCalendarOnly ? captureDate ?? today : undefined}
         onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />

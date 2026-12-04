@@ -294,6 +294,32 @@ try {
     assert.equal((await saved()).agenda.events.find(e=>e.id==='overnight-regression').completed,true);
   });
   await click('.import-button');
+  assert.equal(await evaluate("document.querySelector('.chat-back').textContent.trim()"), '取消', 'the import header exposes a concise cancel action');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].filter(button => !button.closest('details:not([open])')).map(button => button.textContent.trim())"), ['添加附件','提取']);
+  assert.equal(await evaluate("document.querySelectorAll('.chat-import-zone input[type=file]').length"),1,'images and documents share one picker');
+  assert.ok(await evaluate("Boolean(document.querySelector('.chat-options:not([open]) input[type=date]'))"), 'reference date is tucked into closed options');
+  for (const width of [1200, 520]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    const stacked = await evaluate("document.querySelector('.chat-import-preview').offsetTop > document.querySelector('.chat-import-zone').offsetTop");
+    assert.equal(stacked, width === 520);
+    assert.ok(await evaluate("document.querySelector('.chat-import').scrollWidth <= document.querySelector('.chat-import').clientWidth + 1"));
+    await screenshot(`import-simplified-${width}`);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+  await click('.chat-heading-actions button:first-child');
+  await wait("document.activeElement.id === 'capture-input'");
+  await click('.chat-heading-actions button:first-child');
+  await wait("document.querySelector('#chat-source').getClientRects().length");
+  await type('#chat-source','需要取消的测试内容');
+  await evaluate("window.interactionCheck.pause('extract_chat_events')");
+  await click('.chat-import-zone .chat-primary');
+  await wait("window.interactionCheck.pending('extract_chat_events') === 1");
+  await click('.chat-extract-action');
+  await wait("window.interactionCheck.cancelledChatRequests.length === 1 && !document.querySelector('.chat-import-zone .chat-primary')?.disabled");
+  await evaluate("window.interactionCheck.release('extract_chat_events')");
+  assert.equal(await evaluate("document.querySelector('#chat-source').value"), '需要取消的测试内容');
+  assert.equal(await evaluate("document.querySelector('.chat-status').textContent"), '提取已取消。');
+  check('Compact import page stacks without overflow, switches to quick capture and cancels extraction without losing text');
   await type('#chat-source','https://example.org/notice');
   await click('.chat-import-zone .chat-primary');
   await wait("JSON.stringify(window.interactionCheck.chatInputs.at(-1)).includes('明天下午三点开会')");
@@ -342,6 +368,11 @@ try {
     await click('.chat-import-zone .chat-primary');
     await wait("document.querySelectorAll('.chat-preview-title').length===4");
     assert.ok(await evaluate("document.querySelector('.chat-import-preview').textContent.includes('截止日期')"));
+    assert.match(await evaluate("document.querySelector('.chat-preview-meta').textContent"), /2026-12-03 · 16:30 · 日程/);
+    assert.equal(await evaluate("document.querySelector('.chat-row-options').open"), false);
+    await screenshot('import-simplified-preview');
+    await evaluate("document.querySelector('.chat-row-options summary').click()");
+    assert.equal(await evaluate("document.querySelector('.chat-row-options').open"), true);
     assert.deepEqual(await saved(),before,'file extraction is preview only');
     await click('.chat-preview-actions .chat-primary');
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(event=>event.text.includes('提交情况报告（截止）'))");

@@ -64,7 +64,6 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
   const imageQueue = useRef<File[]>(seed?.files ?? []);
   const zone = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const documentPicker = useRef<HTMLInputElement>(null);
   const processing = useRef(false);
   const active = useRef<Extraction | undefined>(undefined);
   const cancelWait = useRef<Promise<unknown> | undefined>(undefined);
@@ -322,18 +321,8 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           addText(event.clipboardData.getData('text/plain'));
         }
       }}>
-      <div className="chat-section-heading">
-        <h3><label htmlFor="chat-source">聊天内容</label></h3>
-        <span className="chat-local">本机提取</span>
-      </div>
-      <p className="chat-help" id="chat-source-help">支持粘贴长文、独占一行的网页链接，或拖入 Word（DOCX）、文本型 PDF、TXT、MD、CSV 和截图。正文最多 48,000 字，长文自动分段。按 Enter 提取，Shift+Enter 换行。</p>
-      <details className="chat-help">
-        <summary>配置本机识别</summary>
-        <p>已安装离线版可直接提取。首次使用标准版，请先安装并启动 Ollama，再按需下载模型。</p>
-        <button type="button" className="chat-quiet" onClick={() => void invoke('open_task_link', { url: 'https://ollama.com/download/windows' }).catch(error => setMessage(String(error)))}>打开 Ollama 下载页</button>
-        <button type="button" className="chat-quiet" disabled={busy || downloadingModel} onClick={() => void downloadModel()}>{downloadingModel ? '模型下载中…' : '下载 Qwen3.5 4B'}</button>
-      </details>
-      <textarea id="chat-source" aria-label="聊天文字" aria-describedby="chat-source-help" placeholder="例如：下周一下午两点开会，周五前交材料。" rows={4} value={text}
+      <div className="chat-section-heading"><h3><label htmlFor="chat-source">聊天内容</label></h3></div>
+      <textarea id="chat-source" placeholder="粘贴聊天、长文或链接，也可拖入文件。" rows={5} value={text}
         disabled={busy} onChange={event => updateText(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -341,20 +330,15 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           if (canExtract && !event.repeat) void extract();
         }} />
       <div className="chat-import-actions">
-        <button type="button" className="chat-button" disabled={busy} onClick={() => picker.current?.click()}><span aria-hidden="true">＋</span> 选择截图</button>
-        <input ref={picker} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
+        <button type="button" className="chat-button" disabled={busy} onClick={() => picker.current?.click()}>添加附件</button>
+        <input ref={picker} type="file" hidden multiple accept={`image/png,image/jpeg,image/webp,${scheduleDocumentAccept}`} onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
           if (files.length) addFiles(files);
         }} />
-        <button type="button" className="chat-button" disabled={busy} onClick={() => documentPicker.current?.click()}>＋ 选择文档</button>
-        <input ref={documentPicker} type="file" hidden multiple accept={scheduleDocumentAccept} onChange={event => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = '';
-          if (files.length) addFiles(files);
-        }} />
-        <button type="button" className="chat-button chat-primary" disabled={!canExtract} onClick={() => void extract()}>提取并预览</button>
-        {busy && active.current && <button type="button" className="chat-button" onClick={() => void cancel()}>取消提取</button>}
+        {busy && active.current
+          ? <button type="button" className="chat-button chat-extract-action" onClick={() => void cancel()}>取消提取</button>
+          : <button type="button" className="chat-button chat-extract-action chat-primary" disabled={!canExtract} onClick={() => void extract()}>提取</button>}
       </div>
       <p role="status" className="chat-status" data-busy={busy}>{message}</p>
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
@@ -367,20 +351,25 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           <button type="button" aria-label={'移除文档 ' + (index + 1)} disabled={busy}
             onClick={() => setDocuments(current => current.filter((_, position) => position !== index))}>移除</button></li>)}
       </ul>}
-      <div className="chat-source-footer">
-        <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
-      </div>
+      <details className="chat-options">
+        <summary>更多选项</summary>
+        <div className="chat-option-fields">
+          <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
+          <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
+          <p>Enter 提取，Shift+Enter 换行。标准版首次提取需安装并启动 Ollama，然后下载模型。</p>
+          <div className="chat-import-actions">
+            <button type="button" className="chat-button" onClick={() => void invoke('open_task_link', { url: 'https://ollama.com/download/windows' }).catch(error => setMessage(String(error)))}>打开 Ollama 下载页</button>
+            <button type="button" className="chat-button" disabled={busy || downloadingModel} onClick={() => void downloadModel()}>{downloadingModel ? '模型下载中…' : '下载 Qwen3.5 4B'}</button>
+          </div>
+        </div>
+      </details>
     </section>
     <section className="chat-import-preview" aria-labelledby="chat-preview-heading">
       <div className="chat-section-heading">
         <h3 id="chat-preview-heading">导入预览</h3>
         {preview.length > 0 && <span className="chat-count">{preview.length} 条待确认</span>}
       </div>
-      {preview.length === 0 ? <div className="chat-empty">
-        <span className="chat-empty-mark" aria-hidden="true" />
-        <strong>暂无待确认事项</strong>
-        <p>提取后可在这里核对内容、日期和时段。</p>
-      </div> : <>
+      {preview.length === 0 ? <p className="chat-empty">提取后在这里核对事项。</p> : <>
       {incomplete > 0 && <p className="chat-help">请补齐所选事项的日期和时间，或取消选择。</p>}
       <ul>
         {preview.map((entry, index) => {
@@ -388,6 +377,11 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           const plan = entry.quadrant && !entry.includeAgenda ? undefined : plans[key];
           const timeMode = entry.timeMode;
           const clock = entry.clockInput ?? (entry.hour === undefined ? '' : chatTimeLabel(entry.hour, entry.minute ?? 0));
+          const time = timeMode === 'periods' ? (entry.period && periodLabels[entry.period])
+            : entry.hour !== undefined && (entry.endTime && !entry.deadline ? `${clock}–${entry.endTime}` : clock);
+          const destination = entry.quadrant ? `四宫格 ${quadrantNames[entry.quadrant]}${entry.includeAgenda ? '与日程' : ''}` : '日程';
+          const conflict = entry.selected && !duplicate.has(entry.id) && plan?.conflict;
+          const suggestions = [entry.suggestedDate && '暂用参考日期', entry.suggestedPeriod && timeMode === 'periods' && '暂放下午'].filter(Boolean).join(' · ');
           return <li key={entry.id}>
           <div className="chat-preview-title">
             <input type="checkbox" aria-label={'选择第 ' + (index + 1) + ' 条'} checked={entry.selected && !duplicate.has(entry.id)}
@@ -395,10 +389,11 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             <input type="text" aria-label={'第 ' + (index + 1) + ' 条内容'} value={entry.text} maxLength={12000}
               onChange={event => patch(entry.id, { text: event.target.value })} />
           </div>
+          <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || '待补时段'} · {destination}</p>
           {duplicate.has(entry.id) && <p className="chat-help">重复事项，导入时跳过。</p>}
-          {(entry.suggestedDate || entry.suggestedPeriod) && <p className="chat-help">
-            {entry.suggestedDate ? '日期暂用参考日期。' : ''}{entry.suggestedPeriod ? '时段暂放下午。' : ''}
-          </p>}
+          {suggestions && <p className="chat-help">{suggestions}</p>}
+          <details className="chat-row-options">
+            <summary>编辑{conflict && ' · 时间段布局冲突'}</summary>
           <div className="chat-preview-fields">
             <label>保存到 <select value={entry.quadrant ?? 'agenda'} onChange={event => patch(entry.id, { quadrant: quadrants.find(q => q === event.target.value), includeAgenda: false })}>
               <option value="agenda">日程</option>{quadrants.map(q => <option key={q} value={q}>四宫格 · {quadrantNames[q]}</option>)}
@@ -444,7 +439,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           {entry.sourceText && <details className="chat-source-evidence">
             <summary>原文依据</summary><p>{entry.sourceText}</p>
           </details>}
-          {entry.selected && !duplicate.has(entry.id) && plan?.conflict ? <div className="chat-layout-conflict">
+          {conflict && plan && <div className="chat-layout-conflict">
             <span>时间段布局冲突{plan.existing ? '，当天已有 ' + layoutLabels[plan.existing] + ' 布局' : '，同一天包含时段和具体时间'}</span>
             <label>当天布局 <select value={layoutChoices[key] ?? defaultLayout(plan)} onChange={event => {
               const mode = event.target.value;
@@ -458,8 +453,8 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
               <option value="periods">{layoutLabels.periods}</option>
               <option value="hourly">{layoutLabels.hourly}</option>
             </select></label>
-          </div> : entry.selected && !duplicate.has(entry.id) && plan &&
-            <p className="chat-layout-hint">当天布局 {layoutLabels[plan.suggested]}</p>}
+          </div>}
+          </details>
         </li>;
         })}
       </ul>
@@ -467,7 +462,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       {sourceSnapshot && <details className="chat-source-evidence">
         <summary>本批提取原文</summary><p>{sourceSnapshot}</p>
       </details>}
-      <div className="chat-import-actions chat-preview-actions">
+      {(onUndo || preview.length > 0) && <div className="chat-import-actions chat-preview-actions">
         {onUndo && <button type="button" className="chat-button chat-quiet" disabled={busy} onClick={async () => {
           setBusy(true);
           try {
@@ -490,7 +485,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             setMessage(error instanceof Error ? error.message : '导入保存失败，请重试。');
           } finally { setBusy(false); }
         }}>确认导入 {ready.length} 条</button>}
-      </div>
+      </div>}
     </section>
     </div>;
 }

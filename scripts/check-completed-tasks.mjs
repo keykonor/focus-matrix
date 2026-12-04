@@ -660,6 +660,7 @@ try {
     await extract();
     assert.equal(await evaluate("document.querySelector('.chat-time-modes button[aria-pressed=true]').textContent"), '24 小时');
     assert.equal(await evaluate("document.querySelector('.chat-clock-input').value"), '09:36');
+    await evaluate("document.querySelector('.chat-row-options summary').click()");
     await evaluate("document.querySelector('.chat-clock-input').focus(); document.querySelector('.chat-clock-input').select()");
     await send('Input.insertText', { text: '24:00' });
     await wait("document.querySelector('.chat-clock-input').getAttribute('aria-invalid') === 'true'");

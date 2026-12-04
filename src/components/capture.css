@@ -1,7 +1,8 @@
 .capture-panel { flex: none; margin: 0 18px 10px; padding: 14px 18px; max-height: 48vh; overflow: auto; border: 1px solid #aac7b6; border-radius: 8px; color: #365d50; background: #f5fbef; }
 .capture-panel[hidden] { display: none; }
-.capture-heading, .capture-heading > div, .capture-footer, .capture-footer > div { display:flex; gap:12px; align-items:center; justify-content:space-between; }
-.capture-heading span, .capture-message, .capture-row small { font-size:12px; color:#506f5f; }
+.capture-heading { font-size: 15px; font-weight: 700; }
+.capture-footer, .capture-footer > div { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+.capture-message, .capture-row small { font-size:12px; color:#506f5f; }
 .capture-panel button { border:1px solid #bdd3c3; border-radius:5px; color:inherit; background:transparent; padding:6px 9px; font:inherit; font-size:12px; cursor:pointer; }
 .capture-panel button:hover { background:#e5f1e9; }
 .capture-panel :is(input:not([type=checkbox]),textarea,select) { color:inherit; background:#ffffffa8; border:1px solid #bdd3c3; border-radius:5px; padding:6px 8px; font:inherit; min-width:0; width:100%; box-sizing:border-box; }
@@ -18,8 +19,23 @@
 .capture-panel :is(input,textarea,select,button):focus-visible { outline:2px solid #52798f; outline-offset:2px; }
 .theme-warm-gray .capture-panel { background:#f7f5f0; }
 .theme-light .capture-panel { background:#fafcfd; }
-@media(max-width:600px) { .capture-panel{margin:0 10px 8px;padding:10px;max-height:55vh} .capture-heading>div{align-items:flex-start;flex-direction:column;gap:3px} .capture-footer{align-items:flex-end;gap:6px} .capture-footer>div{flex-wrap:wrap;gap:4px} }
+@media(max-width:600px) { .capture-panel{margin:0 10px 8px;padding:10px;max-height:55vh} .capture-footer{align-items:flex-end;gap:6px} .capture-footer>div{flex-wrap:wrap;gap:4px} }
 
-.chat-import .capture-panel { max-width:1020px; margin:0 auto; max-height:none; box-sizing:border-box; }
-.import-modes { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-.import-modes [aria-pressed=true] { font-weight:650; background:#e5f1e9; }
+.chat-import .capture-panel {
+  max-width: 1020px;
+  margin: 0 auto;
+  max-height: none;
+  padding: 16px;
+  background: var(--chat-surface);
+  border-color: var(--chat-line);
+  border-radius: 12px;
+  color: var(--chat-ink);
+}
+.chat-import .capture-panel #capture-input {
+  min-height: 92px;
+  padding: 10px 11px;
+  font-size: inherit;
+  border-color: var(--chat-line);
+  border-radius: 7px;
+  background: #fff;
+}

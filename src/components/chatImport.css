@@ -7,7 +7,17 @@
 
 .chat-preview-title input[type="checkbox"] { accent-color: var(--chat-accent); }
 
-.chat-source-footer input[type="date"] {
+.chat-options, .chat-row-options, .chat-preview-meta {
+  margin: 8px 0 0;
+  color: var(--chat-muted);
+  font-size: 12px;
+}
+
+.chat-options { margin-top: 12px; }
+.chat-row-options { color: var(--chat-accent); }
+.chat-option-fields { display: grid; gap: 8px; margin-top: 8px; line-height: 1.5; }
+.chat-option-fields p { margin: 0; }
+.chat-option-fields input[type="date"] {
   border: 1px solid #c5d9cc;
   border-radius: 5px;
   background: #fff;
@@ -22,7 +32,7 @@
   font-size: 12px;
 }
 
-.chat-source-evidence summary { cursor: pointer; }
+.chat-import summary { width: fit-content; cursor: pointer; }
 
 .chat-source-evidence p {
   margin: 5px 0 0;

@@ -68,10 +68,9 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
       const files = Array.from(event.clipboardData.files);
       if (files.length) { event.preventDefault(); if (!saving.current) onOpenImport({ text, files }); }
     }}>
-    <div className="capture-heading"><div><strong>快速记录</strong><span>输入即预览，确认后保存</span></div>
-      <button className="capture-close" type="button" onClick={onClose} disabled={busy}>收起{text.trim() ? '并保留草稿' : ''}</button></div>
+    <div className="capture-heading"><label htmlFor="capture-input">快速记录</label></div>
     <textarea ref={field} id="capture-input" aria-label="快速记录内容" rows={2} maxLength={12000} value={text} disabled={busy}
-      placeholder="例如：明天下午三点到四点讨论方案，或写下一件待办…"
+      placeholder="写下要安排的事情…"
       onChange={event => changeText(event.target.value)}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onKeyDown={event => {
