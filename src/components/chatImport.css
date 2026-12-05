@@ -17,7 +17,7 @@
 .chat-row-options { color: var(--chat-accent); }
 .chat-option-fields { display: grid; gap: 8px; margin-top: 8px; line-height: 1.5; }
 .chat-option-fields p { margin: 0; }
-.chat-option-fields input[type="date"] {
+.chat-option-fields input[type="date"], .chat-model-select {
   border: 1px solid #c5d9cc;
   border-radius: 5px;
   background: #fff;

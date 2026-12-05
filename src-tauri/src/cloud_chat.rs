@@ -1,0 +1,93 @@
+use serde_json::{json, Value};
+use std::{path::Path, process::Stdio, time::Duration};
+use tauri::Manager;
+use tokio::io::AsyncWriteExt;
+
+const PROMPT: &str = include_str!("chat_extraction_prompt.txt");
+const SCHEMA: &str = include_str!("chat_extraction_schema.json");
+const RUNNER: &str = concat!(
+    include_str!("../../scripts/cloud-ai/ai.mjs"), "\n",
+    include_str!("../../scripts/cloud-ai/local.mjs")
+);
+
+#[cfg(windows)]
+fn user_key(name: &str) -> Option<String> {
+    use windows::{core::{w, PCWSTR}, Win32::{Foundation::ERROR_SUCCESS, System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    }}};
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut value = [0u16; 512];
+    let mut size = std::mem::size_of_val(&value) as u32;
+    let result = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Environment"), PCWSTR(name.as_ptr()),
+        RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+        None, Some(value.as_mut_ptr().cast()), Some(&mut size)) };
+    if result != ERROR_SUCCESS || size < 2 {
+        return None;
+    }
+    let key = String::from_utf16(&value[..size as usize / 2 - 1]).ok()?;
+    let key = key.trim();
+    (!key.is_empty() && key.bytes().all(|byte| byte.is_ascii_graphic())).then(|| key.to_owned())
+}
+
+async fn call_runner(directory: &Path, request: Value) -> Result<Value, String> {
+    #[cfg(windows)]
+    let executable = std::env::var_os("ProgramFiles")
+        .map(std::path::PathBuf::from)
+        .map(|path| path.join("nodejs/node.exe"))
+        .filter(|path| path.is_file())
+        .ok_or("云端模型需要本机安装 Node.js 24。")?;
+    #[cfg(not(windows))]
+    let executable = "node";
+    let mut command = tokio::process::Command::new(executable);
+    command.args(["--use-env-proxy", "--input-type=module", "-e", RUNNER])
+        .env_remove("NODE_OPTIONS")
+        .env("FOCUS_MATRIX_AI_DIRECTORY", directory)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        command.creation_flags(0x08000000);
+        for name in ["ZHIPUAI_API_KEY", "DEEPSEEK_API_KEY"] {
+            command.env_remove(name);
+            if let Some(key) = user_key(name) {
+                command.env(name, key);
+            }
+        }
+    }
+    let mut child = command.spawn().map_err(|_| "无法启动云端模型连接。")?;
+    let mut stdin = child.stdin.take().ok_or("无法传递模型参数。")?;
+    let request = serde_json::to_vec(&request).map_err(|_| "模型参数格式无效。")?;
+    let output = tokio::time::timeout(Duration::from_secs(65), async move {
+        stdin.write_all(&request).await?;
+        drop(stdin);
+        child.wait_with_output().await
+    }).await.map_err(|_| "云端模型处理超时，请稍后重试。")?
+        .map_err(|_| "云端模型连接中断，请稍后重试。")?;
+    if !output.status.success() {
+        return Err("云端模型连接启动失败，请检查 Node.js 24。".into());
+    }
+    let envelope: Value = serde_json::from_slice(&output.stdout).map_err(|_| "云端模型返回无法读取。")?;
+    if envelope["status"] != 200 {
+        return Err(envelope["body"]["error"].as_str().unwrap_or("云端模型暂不可用。").into());
+    }
+    Ok(envelope["body"].clone())
+}
+
+pub fn directory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_local_data_dir().map(|path| path.join("cloud-ai"))
+        .map_err(|_| "无法读取本机云端模型目录。".into())
+}
+
+#[tauri::command]
+pub async fn get_cloud_chat_models(app: tauri::AppHandle) -> Result<Value, String> {
+    call_runner(&directory(&app)?, json!({ "action":"models" })).await
+}
+
+pub async fn extract(directory: &Path, selection: String, task: String, input: String) -> Result<String, String> {
+    let input: Value = serde_json::from_str(&input).map_err(|_| "提取正文格式无效。")?;
+    let instructions = format!("{PROMPT}\n只返回一个 JSON 对象。字段定义为：\n{}", SCHEMA.trim_start_matches('\u{feff}'));
+    let reply = call_runner(directory, json!({
+        "action":"extract", "selection":selection, "task":task, "input":input, "instructions":instructions,
+    })).await?;
+    Ok(reply.to_string())
+}

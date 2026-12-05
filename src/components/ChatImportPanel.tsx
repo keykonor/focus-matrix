@@ -25,6 +25,7 @@ interface Props {
 type NativeDrop = { id?: string; text?: string };
 type PreviewRow = ChatPreview & { id: number; quadrant?: QuadrantType; includeAgenda?: boolean; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
+type CloudChatModel = { id: string; label: string; available: boolean; reason?: string };
 const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const layoutLabels: Record<ChatLayout, string> = { periods: '早上／下午／晚上', hourly: '24 小时' };
 
@@ -56,6 +57,9 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [downloadingModel, setDownloadingModel] = useState(false);
+  const [cloudModels, setCloudModels] = useState<CloudChatModel[]>([]);
+  const [model, setModel] = useState('local');
+  const [modelError, setModelError] = useState('');
   const [preview, setPreview] = useState<PreviewRow[]>([]);
   const [layoutChoices, setLayoutChoices] = useState<ChatLayouts>({});
   const [images, setImages] = useState<File[]>(seed?.files ?? []);
@@ -95,6 +99,15 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     };
   }, []);
 
+  useEffect(() => {
+    let current = true;
+    void invoke<{ models: CloudChatModel[] }>('get_cloud_chat_models').then(
+      result => { if (current) setCloudModels(result.models); },
+      error => { if (current) setModelError(String(error)); }
+    );
+    return () => { current = false; };
+  }, []);
+
   const cancel = async () => {
     const current = active.current;
     if (!current) return;
@@ -120,7 +133,9 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     setSourceSnapshot('');
     setPreview([]);
     setLayoutChoices({});
-    setMessage(documents.length ? '正在本机读取文档…' : images.length ? '正在本机识别截图…' : '正在用本地千问提取关键事项…');
+    const cloud = model !== 'local';
+    const progress = cloud ? '正在用云端模型提取关键事项…' : '正在用本地千问提取关键事项…';
+    setMessage(documents.length ? '正在本机读取文档…' : images.length ? '正在本机识别截图…' : progress);
     try {
       const signal = request.controller.signal;
       let source = await expandScheduleLinks(text, signal);
@@ -153,17 +168,27 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       setSourceSnapshot(sources.map(source => source.name ? '【文档 ' + source.name + '】\n' + source.text : source.text).join('\n\n'));
       const chunks = sources.flatMap(source => splitScheduleText(source.text).map(text => ({ text, name: source.name })));
       const collected: ChatPreview[] = [];
+      const usedModels = new Set<string>();
       let failed = 0;
       let lastError: unknown;
       for (const [index, chunk] of chunks.entries()) {
-        setMessage(chunks.length > 1 ? `正在本机提取第 ${index + 1}/${chunks.length} 段…` : '正在用本地千问提取关键事项…');
+        setMessage(chunks.length > 1 ? `正在提取第 ${index + 1}/${chunks.length} 段…` : progress);
         let matches: ChatPreview[];
         try {
           const input = buildChatExtractionInput(chunk.text, reference);
           request.native = true;
-          const output = await invoke<string>('extract_chat_events', { input, requestId });
+          const output = await invoke<string>('extract_chat_events', {
+            input, requestId,
+            ...(cloud ? { model, sourceKind: chunk.name ? 'document' : queued.length ? 'ocr' : 'text' } : {}),
+          });
           if (!current()) return;
-          matches = previewChatEvents(output, chunk.text, reference);
+          if (cloud) {
+            const result = JSON.parse(output) as { output: string; modelLabel: string };
+            matches = previewChatEvents(result.output, chunk.text, reference);
+            usedModels.add(result.modelLabel);
+          } else {
+            matches = previewChatEvents(output, chunk.text, reference);
+          }
         } catch (cause) {
           if (!current()) return;
           failed++;
@@ -184,6 +209,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
       setMessage(entries.length ? `已提取 ${entries.length} 条事项，等待确认。` +
+        (usedModels.size ? ` 使用 ${[...usedModels].join('、')}。` : '') +
         (failed ? ` 模型暂不可用（${failed} 段），这些段落仅保留可直接识别的结果，请核对原文。` : '') :
         '没有找到可安排的事项。请核对「本批提取原文」。');
     } catch (cause) {
@@ -336,10 +362,21 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           event.currentTarget.value = '';
           if (files.length) addFiles(files);
         }} />
+        {cloudModels.length > 0 && <select className="chat-model-select" aria-label="提取模型"
+          value={model} disabled={busy} onChange={event => setModel(event.currentTarget.value)}>
+          <option value="local">本机千问</option>
+          <option value="recommended" disabled={!cloudModels.some(model => model.available)}>推荐模型</option>
+          {cloudModels.map(model => <option key={model.id} value={model.id} disabled={!model.available}>
+            {model.label}{model.available ? '' : `（${model.reason ?? '未就绪'}）`}
+          </option>)}
+        </select>}
         {busy && active.current
           ? <button type="button" className="chat-button chat-extract-action" onClick={() => void cancel()}>取消提取</button>
-          : <button type="button" className="chat-button chat-extract-action chat-primary" disabled={!canExtract} onClick={() => void extract()}>提取</button>}
+          : <button type="button" className="chat-button chat-extract-action chat-primary" disabled={!canExtract} onClick={() => void extract()}>
+            {model === 'local' ? '提取' : '云端提取'}
+          </button>}
       </div>
+      {model !== 'local' && <p className="chat-help">云端提取会将本批正文发给所选模型。</p>}
       <p role="status" className="chat-status" data-busy={busy}>{message}</p>
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
@@ -357,6 +394,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
           <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
           <p>Enter 提取，Shift+Enter 换行。标准版首次提取需安装并启动 Ollama，然后下载模型。</p>
+          {modelError && <p>{modelError}</p>}
           <div className="chat-import-actions">
             <button type="button" className="chat-button" onClick={() => void invoke('open_task_link', { url: 'https://ollama.com/download/windows' }).catch(error => setMessage(String(error)))}>打开 Ollama 下载页</button>
             <button type="button" className="chat-button" disabled={busy || downloadingModel} onClick={() => void downloadModel()}>{downloadingModel ? '模型下载中…' : '下载 Qwen3.5 4B'}</button>

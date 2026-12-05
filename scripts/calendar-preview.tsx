@@ -63,6 +63,12 @@ mockIPC(async (command, payload) => {
     return '评审会在 K317 会议室。';
   }
   if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
+  if (command === 'get_cloud_chat_models') return {
+    models: sessionStorage.getItem('chat-check-cloud-model') === '1' ? [
+      { id:'glm-5.3-flash', label:'GLM-5.3-Flash', available:true },
+      { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', available:true },
+    ] : [],
+  };
   if (command === 'extract_chat_events') {
     interactionCheck.chatInputs.push(structuredClone(payload));
     if (paused.has(command)) await new Promise<void>((resolve, reject) => {
@@ -75,7 +81,7 @@ mockIPC(async (command, payload) => {
     }
     const fixture = sessionStorage.getItem('chat-check-model-output');
     if (!fixture) throw Error('Missing chat extraction fixture');
-    return fixture;
+    return payload?.model ? JSON.stringify({ output:fixture, modelLabel:'GLM-5.3-Flash' }) : fixture;
   }
   if (command === 'cancel_chat_extraction') {
     interactionCheck.cancelledChatRequests.push(String(payload?.requestId));

@@ -153,16 +153,29 @@ pub async fn cancel_chat_extraction(request_id: String) {
 }
 
 #[tauri::command]
-pub async fn extract_chat_events(input: String, request_id: Option<String>) -> Result<String, String> {
+pub async fn extract_chat_events(
+    app: tauri::AppHandle, input: String, request_id: Option<String>, model: Option<String>, source_kind: Option<String>,
+) -> Result<String, String> {
+    let cloud = model.map(|model| crate::cloud_chat::directory(&app).map(|directory| (directory, model))).transpose()?;
+    run_extraction(input, request_id, cloud, source_kind).await
+}
+
+async fn run_extraction(
+    input: String, request_id: Option<String>, cloud: Option<(std::path::PathBuf, String)>, source_kind: Option<String>,
+) -> Result<String, String> {
     if input.trim().is_empty() || input.len() > 100_000 {
         return Err("聊天内容为空或过长，请分批提取。".into());
     }
     let task = {
-        let mut active = ACTIVE_REQUEST.lock().map_err(|_| "本地模型状态不可用。")?;
-        let permit = EXTRACTION.try_acquire().map_err(|_| "本地模型正在处理上一批，请稍候。")?;
+        let mut active = ACTIVE_REQUEST.lock().map_err(|_| "模型状态不可用。")?;
+        let permit = EXTRACTION.try_acquire().map_err(|_| "模型正在处理上一批，请稍候。")?;
         let task = tokio::spawn(async move {
             let _permit = permit;
-            request_events(input).await
+            if let Some((directory, model)) = cloud {
+                crate::cloud_chat::extract(&directory, model, source_kind.unwrap_or_else(|| "text".into()), input).await
+            } else {
+                request_events(input).await
+            }
         });
         *active = request_id.as_ref().map(|id| (id.clone(), task.abort_handle()));
         task
@@ -255,9 +268,9 @@ mod tests {
     fn local_reader_and_extraction_answer_synthetic_inputs() {
         tauri::async_runtime::block_on(async {
             let answer = ask_reader("只写会议室编号。".into(), "这次评审安排在 K317 会议室。".into()).await;
-            let events = extract_chat_events(
+            let events = run_extraction(
                 json!({"reference":"2026-11-20","source":"2026年11月23日15:00，在K317会议室开评审会。"}).to_string(),
-                None,
+                None, None, None,
             ).await;
             stop_managed_ollama();
             assert!(answer.unwrap().contains("K317"));

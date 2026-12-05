@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createAiRoutes, completionRequest, rankModels } from './ai.mjs';
+
+const stamp = Date.parse('2026-12-05T10:00:00Z');
+const glm = { id:'glm-5.3-flash', provider:'zhipu', upstream:'glm-5.3-flash', enabled:true,
+  input_price:0.8, output_price:2.8, latency_ms:1800, max_input:48000, max_output:4096,
+  tasks:['text','document'], reasoning:'low' };
+const flashx = { ...glm, id:'glm-5.3-flashx', upstream:'glm-5.3-flashx', input_price:2, output_price:7, latency_ms:800 };
+const deepseek = { ...glm, id:'deepseek-flash', provider:'deepseek', upstream:'deepseek-flash', reasoning:'disabled', paid_allowed:true };
+const gift = { id:'gift', provider:'zhipu', model_ids:[glm.id,flashx.id], remaining_tokens:16000, expires_at:stamp+240000 };
+const available = () => true;
+
+test('chooses an eligible Zhipu gift before paid requests, switching based on task and latency', () => {
+  const rows = [deepseek, glm, flashx];
+  assert.deepEqual(rankModels(rows,[gift],{task:'document',inputTokens:1000,now:stamp,available}).map(m=>m.id),[flashx.id,glm.id,deepseek.id]);
+  assert.deepEqual(rankModels(rows,[gift],{task:'text',inputTokens:1000,now:stamp,available}).map(m=>m.id),[glm.id,flashx.id,deepseek.id]);
+});
+
+test('rejects expired, insufficient, unsupported, paused and temporarily unavailable choices', () => {
+  const rows = [deepseek, glm, { ...flashx, unavailable_until:stamp+30000 }];
+  const args = { task:'text',inputTokens:1000,now:stamp,available };
+  assert.deepEqual(rankModels(rows,[{...gift, expires_at:stamp}],args).map(m=>m.id),[deepseek.id]);
+  assert.deepEqual(rankModels(rows,[{...gift, remaining_tokens:4000}],args).map(m=>m.id),[deepseek.id]);
+  assert.deepEqual(rankModels([{...glm,enabled:false},{...deepseek,tasks:['document']}],[gift],args),[]);
+});
+
+test('uses the minimum supported reasoning and requests structured output', () => {
+  const prompt = { reference:'2026-12-05', calendar:[], source:'12 月 8 日开会' };
+  const zhipuBody = completionRequest(glm,prompt,'提取日程 JSON');
+  const deepseekBody = completionRequest(deepseek,prompt,'提取日程 JSON');
+  assert.deepEqual(zhipuBody.thinking,{type:'enabled'});
+  assert.equal(zhipuBody.reasoning_effort,'low');
+  assert.deepEqual(deepseekBody.thinking,{type:'disabled'});
+  assert.equal(deepseekBody.reasoning_effort,undefined);
+  assert.deepEqual(deepseekBody.response_format,{type:'json_object'});
+  assert.deepEqual(JSON.parse(deepseekBody.messages[1].content),prompt);
+});
+
+test('an explicitly selected GLM model with dots in its official ID is sent to Zhipu', async () => {
+  const routes = createAiRoutes({
+    catalog:async () => ({ catalog:[glm], packs:[{...gift,expires_at:Date.now()+240000}] }),
+    reserve:async model => model.id,
+    complete:async () => {},
+  }, '提取日程 JSON', { ZHIPUAI_API_KEY:'synthetic' }, async (url,request) => {
+    assert.equal(url,'https://open.bigmodel.cn/api/paas/v4/chat/completions');
+    assert.equal(JSON.parse(request.body).model,'glm-5.3-flash');
+    return Response.json({ choices:[{finish_reason:'stop',message:{content:'{"events":[]}'}}] });
+  });
+  const reply = await routes.extract({
+    selection:'glm-5.3-flash', task:'text', input:{ reference:'2026-12-05', calendar:[], source:'下周开会。' },
+  });
+  assert.equal(reply.status,200);
+});
+
+test('a temporary Zhipu failure falls back only in recommended mode', async () => {
+  const calls = [];
+  const routes = createAiRoutes({
+    catalog:async () => ({ catalog:[glm,deepseek], packs:[{...gift,expires_at:Date.now()+240000}] }),
+    reserve:async model => model.id,
+    complete:async () => {},
+  }, '提取日程 JSON', { ZHIPUAI_API_KEY:'synthetic', DEEPSEEK_API_KEY:'synthetic' }, async (url,request) => {
+    calls.push(JSON.parse(request.body).model);
+    return url.includes('bigmodel.cn') ? new Response(null,{status:429}) :
+      Response.json({ choices:[{finish_reason:'stop',message:{content:'{"events":[]}'}}] });
+  });
+  const input = { reference:'2026-12-05', calendar:[], source:'下周开会。' };
+  assert.equal((await routes.extract({ selection:glm.id,task:'text',input })).status,503);
+  assert.deepEqual(calls,[glm.id]);
+  assert.equal((await routes.extract({ selection:'recommended',task:'text',input })).body.modelId,deepseek.id);
+  assert.deepEqual(calls,[glm.id,glm.id,deepseek.id]);
+});
