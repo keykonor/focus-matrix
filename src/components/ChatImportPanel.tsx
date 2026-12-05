@@ -18,6 +18,7 @@ interface Props {
   memos: DailyMemos;
   schedules?: DailyMemoSchedules;
   existingFingerprints?: ReadonlySet<string>;
+  suspended?: boolean;
   onImport: (entries: ChatEntry[], modes: ChatLayouts) => Promise<number>;
   onUndo?: () => Promise<number>;
 }
@@ -25,7 +26,8 @@ interface Props {
 type NativeDrop = { id?: string; text?: string };
 type PreviewRow = ChatPreview & { id: number; quadrant?: QuadrantType; includeAgenda?: boolean; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
-type CloudChatModel = { id: string; label: string; available: boolean; reason?: string };
+type CloudChatModel = { id: string; label: string; provider: string; available: boolean; reason?: string };
+type VoiceRecording = { requestId: string; timer?: number; finishing?: boolean };
 const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const layoutLabels: Record<ChatLayout, string> = { periods: '早上／下午／晚上', hourly: '24 小时' };
 
@@ -50,21 +52,30 @@ function Screenshot({ file, index }: { file: File; index: number }) {
   </button> : null;
 }
 
-export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, onImport, onUndo }: Props) {
+export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, suspended, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
   const [reference, setReference] = useState(seed?.referenceDate ?? date);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [downloadingModel, setDownloadingModel] = useState(false);
-  const [cloudModels, setCloudModels] = useState<CloudChatModel[]>([]);
-  const [model, setModel] = useState('local');
+  const [catalog, setCatalog] = useState<CloudChatModel[]>();
+  const [selectedModel, setSelectedModel] = useState<string>();
   const [modelError, setModelError] = useState('');
   const [preview, setPreview] = useState<PreviewRow[]>([]);
   const [layoutChoices, setLayoutChoices] = useState<ChatLayouts>({});
   const [images, setImages] = useState<File[]>(seed?.files ?? []);
   const [documents, setDocuments] = useState<File[]>([]);
-  const canExtract = !busy && !downloadingModel && Boolean(reference) && (text.trim().length > 0 || images.length > 0 || documents.length > 0);
+  const [voice, setVoice] = useState<'starting' | 'recording' | 'transcribing'>();
+  const cloudModels = catalog ?? [];
+  const recommendedAvailable = cloudModels.some(model => model.provider === 'zhipu' && model.available);
+  const model = selectedModel ?? (recommendedAvailable ? 'recommended' : 'local');
+  const inputLocked = busy || Boolean(voice);
+  const canExtract = catalog !== undefined && !inputLocked && !downloadingModel && Boolean(reference) &&
+    (text.trim().length > 0 || images.length > 0 || documents.length > 0);
+  const recording = useRef<VoiceRecording | undefined>(undefined);
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
   const imageQueue = useRef<File[]>(seed?.files ?? []);
   const zone = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -96,14 +107,20 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     return () => {
       mounted.current = false;
       if (active.current) void abortExtraction(active.current);
+      const current = recording.current;
+      if (current) {
+        window.clearTimeout(current.timer);
+        recording.current = undefined;
+        void invoke('stop_chat_voice', { requestId: current.requestId, discard: true }).catch(() => {});
+      }
     };
   }, []);
 
   useEffect(() => {
     let current = true;
     void invoke<{ models: CloudChatModel[] }>('get_cloud_chat_models').then(
-      result => { if (current) setCloudModels(result.models); },
-      error => { if (current) setModelError(String(error)); }
+      result => { if (current) setCatalog(result?.models ?? []); },
+      error => { if (current) { setCatalog([]); setModelError(String(error)); } }
     );
     return () => { current = false; };
   }, []);
@@ -122,7 +139,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     if (mounted.current) setBusy(false);
   };
 
-  const extract = async () => {
+  const extract = async (sourceText = text) => {
     if (processing.current || downloadingModel) return;
     const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const request: Extraction = { requestId, controller: new AbortController(), native: false };
@@ -138,7 +155,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     setMessage(documents.length ? '正在本机读取文档…' : images.length ? '正在本机识别截图…' : progress);
     try {
       const signal = request.controller.signal;
-      let source = await expandScheduleLinks(text, signal);
+      let source = await expandScheduleLinks(sourceText, signal);
       if (!current()) return;
       const queued = imageQueue.current;
       if (queued.length) {
@@ -222,6 +239,77 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       }
     }
   };
+  const finishVoice = async (discard = false) => {
+    const current = recording.current;
+    if (!current || current.finishing) return;
+    current.finishing = true;
+    window.clearTimeout(current.timer);
+    setVoice('transcribing');
+    setMessage(discard ? '正在取消录音…' : '正在本机识别语音…');
+    let transcript: string;
+    try {
+      transcript = await invoke<string>('stop_chat_voice', { requestId: current.requestId, discard });
+    } catch (cause) {
+      if (mounted.current && recording.current === current) setMessage(String(cause));
+      return;
+    } finally {
+      if (recording.current === current) {
+        recording.current = undefined;
+        processing.current = false;
+        if (mounted.current) setVoice(undefined);
+      }
+    }
+    if (!mounted.current) return;
+    if (discard) {
+      setMessage('录音已取消。');
+      return;
+    }
+    const next = [text.trim(), transcript.trim()].filter(Boolean).join('\n\n');
+    if (next.length > scheduleTextLimit) {
+      setMessage('加入语音后正文超过 48,000 字，请缩短现有正文后重试。');
+      return;
+    }
+    setText(next);
+    if (suspendedRef.current) setMessage('语音已转写，返回后可提取事项。');
+    else void extract(next);
+  };
+
+  const startVoice = async () => {
+    if (processing.current || downloadingModel || !reference || suspended) return;
+    const current: VoiceRecording = { requestId: crypto.getRandomValues(new Uint32Array(4)).join('-') };
+    recording.current = current;
+    processing.current = true;
+    setVoice('starting');
+    setMessage('正在启动麦克风…');
+    try {
+      await invoke('start_chat_voice', { requestId: current.requestId });
+      if (!mounted.current || recording.current !== current || current.finishing) {
+        void invoke('stop_chat_voice', { requestId: current.requestId, discard: true }).catch(() => {});
+        return;
+      }
+      setVoice('recording');
+      setMessage('正在录音。结束后会自动识别并提取事项。');
+      current.timer = window.setTimeout(() => { void finishVoice(); }, 120_000);
+    } catch (cause) {
+      if (!mounted.current || recording.current !== current || current.finishing) return;
+      recording.current = undefined;
+      processing.current = false;
+      setVoice(undefined);
+      setMessage(String(cause));
+    }
+  };
+
+  useEffect(() => {
+    if (suspended && recording.current) void finishVoice(true);
+  }, [suspended]);
+
+  useEffect(() => {
+    if (!voice) return;
+    const stopWhenHidden = () => { if (document.hidden) void finishVoice(true); };
+    document.addEventListener('visibilitychange', stopWhenHidden);
+    return () => document.removeEventListener('visibilitychange', stopWhenHidden);
+  }, [voice]);
+
   const addFiles = (files: File[]) => {
     try {
       const newDocuments = files.filter(isScheduleDocument);
@@ -349,26 +437,33 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
       }}>
       <div className="chat-section-heading"><h3><label htmlFor="chat-source">聊天内容</label></h3></div>
       <textarea id="chat-source" placeholder="粘贴聊天、长文或链接，也可拖入文件。" rows={5} value={text}
-        disabled={busy} onChange={event => updateText(event.target.value)}
+        disabled={inputLocked} onChange={event => updateText(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           if (canExtract && !event.repeat) void extract();
         }} />
       <div className="chat-import-actions">
-        <button type="button" className="chat-button" disabled={busy} onClick={() => picker.current?.click()}>添加附件</button>
+        <button type="button" className="chat-button" disabled={inputLocked} onClick={() => picker.current?.click()}>添加附件</button>
         <input ref={picker} type="file" hidden multiple accept={`image/png,image/jpeg,image/webp,${scheduleDocumentAccept}`} onChange={event => {
           const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = '';
           if (files.length) addFiles(files);
         }} />
+        <button type="button" className="chat-button chat-voice-action"
+          disabled={busy || downloadingModel || catalog === undefined || !reference || voice === 'starting' || voice === 'transcribing'}
+          onClick={() => { if (voice === 'recording') void finishVoice(); else void startVoice(); }}>
+          {voice === 'recording' ? '结束录音并提取' : '语音输入'}
+        </button>
+        {voice === 'recording' && <button type="button" className="chat-button chat-voice-cancel"
+          onClick={() => void finishVoice(true)}>取消录音</button>}
         {cloudModels.length > 0 && <select className="chat-model-select" aria-label="提取模型"
-          value={model} disabled={busy} onChange={event => setModel(event.currentTarget.value)}>
-          <option value="local">本机千问</option>
-          <option value="recommended" disabled={!cloudModels.some(model => model.available)}>推荐模型</option>
+          value={model} disabled={inputLocked} onChange={event => setSelectedModel(event.currentTarget.value)}>
+          <option value="recommended" disabled={!recommendedAvailable}>推荐模型 · 智谱</option>
           {cloudModels.map(model => <option key={model.id} value={model.id} disabled={!model.available}>
             {model.label}{model.available ? '' : `（${model.reason ?? '未就绪'}）`}
           </option>)}
+          <option value="local">本机千问</option>
         </select>}
         {busy && active.current
           ? <button type="button" className="chat-button chat-extract-action" onClick={() => void cancel()}>取消提取</button>
@@ -376,22 +471,22 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             {model === 'local' ? '提取' : '云端提取'}
           </button>}
       </div>
-      {model !== 'local' && <p className="chat-help">云端提取会将本批正文发给所选模型。</p>}
+      {model !== 'local' && <p className="chat-help">云端提取会将正文及语音转写文字发给所选模型。</p>}
       <p role="status" className="chat-status" data-busy={busy}>{message}</p>
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
-          <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={busy}
+          <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={inputLocked}
             onClick={() => updateImages(imageQueue.current.filter((_, position) => position !== index))}>移除</button></li>)}
       </ul>}
       {documents.length > 0 && <ul className="chat-import-images" aria-label="待提取文档">
         {documents.map((file, index) => <li key={index}><span>{file.name}</span>
-          <button type="button" aria-label={'移除文档 ' + (index + 1)} disabled={busy}
+          <button type="button" aria-label={'移除文档 ' + (index + 1)} disabled={inputLocked}
             onClick={() => setDocuments(current => current.filter((_, position) => position !== index))}>移除</button></li>)}
       </ul>}
       <details className="chat-options">
         <summary>更多选项</summary>
         <div className="chat-option-fields">
-          <label>参考日期 <input type="date" value={reference} disabled={busy} onChange={event => setReference(event.target.value)} /></label>
+          <label>参考日期 <input type="date" value={reference} disabled={inputLocked} onChange={event => setReference(event.target.value)} /></label>
           <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
           <p>Enter 提取，Shift+Enter 换行。标准版首次提取需安装并启动 Ollama，然后下载模型。</p>
           {modelError && <p>{modelError}</p>}

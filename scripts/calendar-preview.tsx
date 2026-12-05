@@ -41,6 +41,7 @@ const interactionCheck = {
   linkOpens: [] as string[],
   cancelledChatRequests: [] as string[],
   chatInputs: [] as unknown[],
+  voiceActions: [] as unknown[],
   readerQuestions: [] as unknown[],
   notifications: [] as unknown[],
 };
@@ -65,10 +66,14 @@ mockIPC(async (command, payload) => {
   if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
   if (command === 'get_cloud_chat_models') return {
     models: sessionStorage.getItem('chat-check-cloud-model') === '1' ? [
-      { id:'glm-5.3-flash', label:'GLM-5.3-Flash', available:true },
-      { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', available:true },
+      { id:'glm-5.3-flash', label:'GLM-5.3-Flash', provider:'zhipu', available:true },
+      { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', provider:'deepseek', available:true },
     ] : [],
   };
+  if (command === 'start_chat_voice' || command === 'stop_chat_voice') {
+    interactionCheck.voiceActions.push({command,...payload});
+    return command === 'stop_chat_voice' && !payload?.discard ? '2026年12月8日15:00在K317召开云端联调会议。' : '';
+  }
   if (command === 'extract_chat_events') {
     interactionCheck.chatInputs.push(structuredClone(payload));
     if (paused.has(command)) await new Promise<void>((resolve, reject) => {

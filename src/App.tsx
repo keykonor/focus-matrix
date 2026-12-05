@@ -677,7 +677,7 @@ export default function App() {
       </header>
       <CapturePanel open={importOpen && captureOpen} today={today} contextDate={showCalendarOnly ? captureDate ?? today : undefined}
         onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />
-      {importOpen && <div hidden={captureOpen}><ChatImportPanel date={captureDate ?? today} seed={importSeed}
+      {importOpen && <div hidden={captureOpen}><ChatImportPanel date={captureDate ?? today} seed={importSeed} suspended={captureOpen}
         memos={dailyMemos} schedules={dailyMemoSchedules} existingFingerprints={new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())])}
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>

@@ -53,20 +53,34 @@ test('an explicitly selected GLM model with dots in its official ID is sent to Z
   assert.equal(reply.status,200);
 });
 
-test('a temporary Zhipu failure falls back only in recommended mode', async () => {
+test('the default recommendation tries other Zhipu models and leaves DeepSeek to explicit selection', async () => {
   const calls = [];
   const routes = createAiRoutes({
-    catalog:async () => ({ catalog:[glm,deepseek], packs:[{...gift,expires_at:Date.now()+240000}] }),
+    catalog:async () => ({ catalog:[glm,flashx,deepseek], packs:[{...gift,expires_at:Date.now()+240000}] }),
     reserve:async model => model.id,
     complete:async () => {},
   }, '提取日程 JSON', { ZHIPUAI_API_KEY:'synthetic', DEEPSEEK_API_KEY:'synthetic' }, async (url,request) => {
     calls.push(JSON.parse(request.body).model);
-    return url.includes('bigmodel.cn') ? new Response(null,{status:429}) :
+    return JSON.parse(request.body).model === glm.id ? new Response(null,{status:429}) :
       Response.json({ choices:[{finish_reason:'stop',message:{content:'{"events":[]}'}}] });
   });
   const input = { reference:'2026-12-05', calendar:[], source:'下周开会。' };
   assert.equal((await routes.extract({ selection:glm.id,task:'text',input })).status,503);
   assert.deepEqual(calls,[glm.id]);
-  assert.equal((await routes.extract({ selection:'recommended',task:'text',input })).body.modelId,deepseek.id);
-  assert.deepEqual(calls,[glm.id,glm.id,deepseek.id]);
+  assert.equal((await routes.extract({ selection:'recommended',task:'text',input })).body.modelId,flashx.id);
+  assert.equal((await routes.extract({ selection:deepseek.id,task:'text',input })).body.modelId,deepseek.id);
+  assert.deepEqual(calls,[glm.id,glm.id,flashx.id,deepseek.id]);
+});
+
+test('the recommendation never sends text to DeepSeek when Zhipu has no eligible model', async () => {
+  const routes = createAiRoutes({
+    catalog:async () => ({ catalog:[deepseek], packs:[] }),
+    reserve:async model => model.id,
+    complete:async () => {},
+  }, '提取日程 JSON', { DEEPSEEK_API_KEY:'synthetic' },
+  async () => { assert.fail('DeepSeek must be explicitly selected'); });
+  const reply = await routes.extract({
+    selection:'recommended',task:'text',input:{ reference:'2026-12-05', calendar:[], source:'下周开会。' },
+  });
+  assert.match(reply.body.error,/智谱/);
 });

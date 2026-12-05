@@ -7,6 +7,16 @@ describe('local model chat extraction', () => {
   const election = '第二届晋江商会换届选举\n日期：11月17日\n地点：华北陶瓷城\n⏰时间：15:15—17:30\n🍽晚宴：18:00，地点：日日鲜酒楼\n欢迎大家拨冗出席！如需参加晚宴，请下方接龙报名。';
   const electionEvent = { kind: 'event', title: '第二届晋江商会换届选举', time: '15:15', end: '17:30', location: '华北陶瓷城' };
 
+  it.each([
+    ['明天3:00PM开会', '2026-12-07', '15:00', 15],
+    ['十二月八日12:10 AM开会', '2026-12-08', '00:10', 0],
+    ['二零二六年十二月八日12:00PM开会', '2026-12-08', '12:00', 12],
+  ])('keeps the date and 12-hour clock spoken by Windows dictation: %s', (source, date, time, hour) => {
+    const output = JSON.stringify({ events: [{ kind:'event', title:'开会', source, date, time }] });
+    expect(previewChatEvents(output,source,'2026-12-06')[0])
+      .toMatchObject({ date, hour, minute:Number(time.slice(3)), sourceText:source });
+  });
+
   it('binds the dinner to its own time and venue on the date of the election notice', () => {
     const output = JSON.stringify({ events: [electionEvent, {kind: 'event', title: '晚宴报名接龙', date: '2026-11-16',
       location: '华北陶瓷城', source: '如需参加晚宴，请下方接龙报名'}] });

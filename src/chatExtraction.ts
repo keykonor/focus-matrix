@@ -54,9 +54,14 @@ function sourceClockTimes(source: string): Set<string> {
   };
   for (const clause of source.normalize('NFKC').split(/[\n，,。！？；!?;]/)) {
     const text = clause.replace(/([日号])晚(?=\s*[\d零一二两三四五六七八九十])/g, '$1晚上');
-    for (const match of text.matchAll(/(?<!\d)(?:(上午|早上|凌晨|中午|下午|晚上|傍晚)\s*)?(\d{1,2})\s*:\s*(\d{2})(?!\d)/g)) {
+    for (const match of text.matchAll(/(?<!\d)(?:(上午|早上|凌晨|中午|下午|晚上|傍晚)\s*)?(\d{1,2})\s*:\s*(\d{2})(?!\d)(?:\s*([AP])\.?M\.?(?![a-z]))?/gi)) {
       let hour = Number(match[2]);
-      if (hour < 12 && /中午|下午|晚上|傍晚/.test(match[1] ?? '')) hour += 12;
+      if (match[4]) {
+        if (hour < 1 || hour > 12) continue;
+        hour = hour % 12 + (match[4].toLowerCase() === 'p' ? 12 : 0);
+      } else if (hour < 12 && /中午|下午|晚上|傍晚/.test(match[1] ?? '')) {
+        hour += 12;
+      }
       add(hour, Number(match[3]));
     }
     for (const match of text.matchAll(/([零一二两三四五六七八九十\d]{1,3})\s*[点時时]\s*(?:(半)|([零一二两三四五六七八九十\d]{1,3})(?:\s*(刻)|分)?)?/g)) {
@@ -103,7 +108,14 @@ function offsetDate(base: Date, days: number) {
 }
 
 function dateEvidence(source: string, reference?: string): string | undefined {
-  const text = source.normalize('NFKC').replace(forwardedDateMarker, '');
+  const text = source.normalize('NFKC').replace(forwardedDateMarker, '')
+    .replace(/(?<![\d零〇一二两三四五六七八九十])(?:(\d{4}|[零〇一二三四五六七八九]{4})\s*年\s*)?(\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*月\s*(\d{1,2}|[零一二两三四五六七八九十]{1,3})\s*([日号])/g,
+      (date: string, year: string | undefined, month: string, day: string, suffix: string) => {
+        if (!/[零〇一二两三四五六七八九十]/.test(date)) return date;
+        const numericYear = year?.replace(/[零〇一二三四五六七八九]/g,
+          digit => digit === '〇' ? '0' : String('零一二三四五六七八九'.indexOf(digit)));
+        return `${numericYear ? numericYear + '年' : ''}${spokenNumber(month)}月${spokenNumber(day)}${suffix}`;
+      });
   const base = reference ? dateFromKey(reference) : undefined;
   const explicit = [...text.matchAll(/(?<!\d)(?:(\d{4})\s*[年./-]\s*)?(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})(?:\s*[日号]|(?=$|[^\d.:]))/g)]
     // “日期:11月17日” is a date. The minute field in “15:15-17” is not.

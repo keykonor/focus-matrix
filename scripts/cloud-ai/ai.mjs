@@ -58,7 +58,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     const usable = new Set(tasks.flatMap(task => rankModels(catalog, packs,
       { task, inputTokens:4096, now:Date.now(), available }).map(model => model.id)));
     return result(200,{ models:catalog.filter(model => model.enabled).map(model => ({
-      id:model.id, label:model.label, available:usable.has(model.id),
+      id:model.id, label:model.label, provider:model.provider, available:usable.has(model.id),
       reason: usable.has(model.id) ? undefined : !available(model.provider) ? '待配置 API Key' :
         Number(model.unavailable_until) > Date.now() ? '暂不可用' : '额度不足或待配置',
     })) });
@@ -77,7 +77,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     // Reserve a conservative token estimate before consumption can race another function.
     const inputTokens = Buffer.byteLength(JSON.stringify(input)) + Buffer.byteLength(instructions) + 256;
     const choices = rankModels(catalog,packs,{ task,inputTokens,now,available })
-      .filter(model => selection === 'recommended' || model.id === selection);
+      .filter(model => selection === 'recommended' ? model.provider === 'zhipu' : model.id === selection);
     const deadline = now + 52_000;
     let failure;
     for (const model of choices) {
@@ -117,7 +117,8 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     }
     return choices.length
       ? result(503,{ error:failure ?? '云端模型暂未返回有效结果，请稍后重试或切换模型。' })
-      : result(503,{ error:'所选云端模型当前不可用或额度不足，请切换模型。' });
+      : result(503,{ error:selection === 'recommended' ?
+        '智谱推荐模型当前不可用或额度不足，请切换模型。' : '所选云端模型当前不可用或额度不足，请切换模型。' });
   }
 
   return { models, extract };

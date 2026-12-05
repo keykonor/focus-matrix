@@ -295,7 +295,7 @@ try {
   });
   await click('.import-button');
   assert.equal(await evaluate("document.querySelector('.chat-back').textContent.trim()"), '取消', 'the import header exposes a concise cancel action');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].filter(button => !button.closest('details:not([open])')).map(button => button.textContent.trim())"), ['添加附件','提取']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].filter(button => !button.closest('details:not([open])')).map(button => button.textContent.trim())"), ['添加附件','语音输入','提取']);
   assert.equal(await evaluate("document.querySelectorAll('.chat-import-zone input[type=file]').length"),1,'images and documents share one picker');
   assert.ok(await evaluate("Boolean(document.querySelector('.chat-options:not([open]) input[type=date]'))"), 'reference date is tucked into closed options');
   for (const width of [1200, 520]) {
@@ -335,6 +335,8 @@ try {
   await evaluate(`sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify(cloudFixture))})`);
   const beforeCloudImport = await saved();
   await wait("document.querySelector('.chat-model-select option[value=recommended]')");
+  assert.equal(await evaluate("document.querySelector('.chat-model-select').value"), 'recommended');
+  assert.equal(await evaluate("document.querySelector('.chat-model-select option:last-child').value"), 'local');
   await send('Emulation.setDeviceMetricsOverride', { width: 520, height: 800, deviceScaleFactor: 1, mobile: false });
   assert.ok(await evaluate("document.querySelector('.chat-import').scrollWidth <= document.querySelector('.chat-import').clientWidth + 1"));
   await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -343,7 +345,6 @@ try {
     select.value = ${JSON.stringify(value)};
     select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await selectImportModel('recommended');
   await click('.chat-import-zone .chat-primary');
   await wait("window.interactionCheck.chatInputs.at(-1)?.model === 'recommended'");
   await wait("document.querySelector('.chat-import-preview input[aria-label=事项内容]')?.value.includes('云端联调会议') || document.querySelector('.chat-import-preview').textContent.includes('云端联调会议')");
@@ -357,6 +358,27 @@ try {
   await click('.chat-import-zone .chat-primary');
   await wait("!window.interactionCheck.chatInputs.at(-1)?.model");
   await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
+  await selectImportModel('recommended');
+  await type('#chat-source','原有的文字草稿');
+  await click('.chat-voice-action');
+  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
+  await click('.chat-voice-action');
+  await wait("document.querySelector('#chat-source').value.includes('云端联调会议')");
+  await wait("document.querySelector('.chat-import-preview').textContent.includes('云端联调会议') || document.querySelector('.chat-import-preview input[aria-label=事项内容]')?.value.includes('云端联调会议')");
+  assert.match(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source"), /原有的文字草稿.*云端联调会议/s);
+  assert.deepEqual(await saved(), beforeCloudImport, 'voice import waits for explicit confirmation');
+  await click('.chat-voice-action');
+  await wait("document.querySelector('.chat-voice-cancel')");
+  await click('.chat-voice-cancel');
+  await wait("window.interactionCheck.voiceActions.at(-1)?.discard === true");
+  await click('.chat-voice-action');
+  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
+  const hiddenVoiceRequest = await evaluate("window.interactionCheck.voiceActions.at(-1).requestId");
+  await click('.chat-heading-actions button:first-child');
+  await wait(`window.interactionCheck.voiceActions.at(-1)?.discard === true &&
+    window.interactionCheck.voiceActions.at(-1)?.requestId === ${JSON.stringify(hiddenVoiceRequest)}`);
+  await click('.chat-heading-actions button:first-child');
+  check('Voice completion fills preview automatically; cancellation and switching to quick capture both stop recording');
   await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output')");
   check('Configured cloud extraction routes to GLM, preserves confirmation, and can switch to the local model');
   await regression('DOCX, PDF, TXT and long pasted text produce calendar entries with dates, hours and venues', async () => {
