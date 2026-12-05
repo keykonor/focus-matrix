@@ -11,7 +11,7 @@ const RUNNER: &str = concat!(
 );
 
 #[cfg(windows)]
-fn user_key(name: &str) -> Option<String> {
+pub(crate) fn user_key(name: &str) -> Option<String> {
     use windows::{core::{w, PCWSTR}, Win32::{Foundation::ERROR_SUCCESS, System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     }}};

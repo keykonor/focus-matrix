@@ -42,6 +42,7 @@ const interactionCheck = {
   cancelledChatRequests: [] as string[],
   chatInputs: [] as unknown[],
   voiceActions: [] as unknown[],
+  voiceUploads: [] as { wav: boolean; samples: number }[],
   readerQuestions: [] as unknown[],
   notifications: [] as unknown[],
 };
@@ -70,6 +71,13 @@ mockIPC(async (command, payload) => {
       { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', provider:'deepseek', available:true },
     ] : [],
   };
+  if (command === 'deepseek_voice_available') return sessionStorage.getItem('chat-check-deepseek-voice') === '1';
+  if (command === 'transcribe_deepseek_voice') {
+    if (!(payload instanceof ArrayBuffer)) throw Error('Expected a binary WAV recording');
+    const view = new DataView(payload);
+    interactionCheck.voiceUploads.push({ wav:view.getUint32(0) === 0x52494646 && view.getUint32(24,true) === 16000, samples:(view.byteLength-44)/2 });
+    return '2026年12月8日15:00在K317召开云端联调会议。';
+  }
   if (command === 'start_chat_voice' || command === 'stop_chat_voice') {
     interactionCheck.voiceActions.push({command,...payload});
     return command === 'stop_chat_voice' && !payload?.discard ? '2026年12月8日15:00在K317召开云端联调会议。' : '';

@@ -37,6 +37,7 @@ const server = createHttpServer(async (request, response) => {
 await new Promise(resolve => server.listen(webPort, '127.0.0.1', resolve));
 const browser = spawn('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', [
   '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--no-proxy-server',
+  '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
   `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, 'about:blank',
 ], { stdio: 'ignore', windowsHide: true });
 let socket, id = 0;
@@ -298,6 +299,8 @@ try {
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].filter(button => !button.closest('details:not([open])')).map(button => button.textContent.trim())"), ['添加附件','语音输入','提取']);
   assert.equal(await evaluate("document.querySelectorAll('.chat-import-zone input[type=file]').length"),1,'images and documents share one picker');
   assert.ok(await evaluate("Boolean(document.querySelector('.chat-options:not([open]) input[type=date]'))"), 'reference date is tucked into closed options');
+  assert.equal(await evaluate("document.querySelector('.chat-import-workspace > details:last-child > summary')?.textContent"),'详细介绍');
+  assert.equal(await evaluate("document.querySelectorAll('.chat-import-zone > .chat-help,.chat-import-preview > .chat-empty').length"),0);
   for (const width of [1200, 520]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
     const stacked = await evaluate("document.querySelector('.chat-import-preview').offsetTop > document.querySelector('.chat-import-zone').offsetTop");
@@ -379,7 +382,28 @@ try {
     window.interactionCheck.voiceActions.at(-1)?.requestId === ${JSON.stringify(hiddenVoiceRequest)}`);
   await click('.chat-heading-actions button:first-child');
   check('Voice completion fills preview automatically; cancellation and switching to quick capture both stop recording');
-  await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output')");
+  await click('.chat-back');
+  await evaluate("sessionStorage.setItem('chat-check-deepseek-voice', '1')");
+  await click('.import-button');
+  await evaluate("document.querySelector('.chat-options').open=true");
+  await wait("document.querySelector('.chat-options select[aria-label=语音转写方式]')?.value === 'deepseek'");
+  await type('#chat-source','DeepSeek 转写前的草稿');
+  await click('.chat-voice-action');
+  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
+  await delay(550);
+  assert.equal(await evaluate('window.interactionCheck.voiceUploads.length'),0,'audio upload starts only after finishing');
+  await click('.chat-voice-action');
+  await wait("window.interactionCheck.voiceUploads.at(-1)?.wav && window.interactionCheck.voiceUploads.at(-1)?.samples > 0");
+  await wait("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source.includes('DeepSeek 转写前的草稿')");
+  await wait("document.querySelector('.chat-import-preview input[type=text]')?.value.includes('云端联调会议')");
+  assert.deepEqual(await saved(),beforeCloudImport,'DeepSeek voice results wait for confirmation');
+  await click('.chat-voice-action');
+  await wait("document.querySelector('.chat-voice-cancel')");
+  await click('.chat-voice-cancel');
+  await wait("document.querySelector('.chat-status').textContent.includes('录音已取消')");
+  assert.equal(await evaluate('window.interactionCheck.voiceUploads.length'),1,'cancelled audio is not sent');
+  await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output'); sessionStorage.removeItem('chat-check-deepseek-voice')");
+  check('DeepSeek uses a valid WAV from the synthetic microphone and automatically fills the preview');
   check('Configured cloud extraction routes to GLM, preserves confirmation, and can switch to the local model');
   await regression('DOCX, PDF, TXT and long pasted text produce calendar entries with dates, hours and venues', async () => {
     await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
