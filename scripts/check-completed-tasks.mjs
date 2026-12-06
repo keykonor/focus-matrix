@@ -695,11 +695,11 @@ try {
       'Changing layout alone must not bypass duplicate detection');
     await evaluate("document.querySelector('.chat-preview-title input[type=text]').focus(); document.querySelector('.chat-preview-title input[type=text]').select()");
     await send('Input.insertText', { text: '带纸质材料' });
-    await wait("document.querySelector('.chat-layout-conflict select')");
-    assert.equal(await evaluate("document.querySelector('.chat-layout-conflict select').value"), 'hourly');
+    await wait("document.querySelector('.chat-layout-choice select')");
+    assert.equal(await evaluate("document.querySelector('.chat-layout-choice select').value"), 'hourly');
     assert.equal(await evaluate("document.querySelector('.chat-preview-actions .chat-primary').disabled"), false);
     await evaluate(`(() => {
-      const select = document.querySelector('.chat-layout-conflict select');
+      const select = document.querySelector('.chat-layout-choice select');
       select.value = 'periods';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);

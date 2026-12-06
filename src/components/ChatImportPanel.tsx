@@ -5,6 +5,8 @@ import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
 import { buildChatExtractionInput, previewChatEvents } from '../chatExtraction';
+import { EMPTY_AGENDA, type AgendaData } from '../agenda';
+import { findImportConflicts, type ImportConflictRow } from '../importConflicts';
 import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
 import type { DailyMemoSchedules } from '../memoSchedule';
 import { validateChatImages } from '../chatImportImages';
@@ -18,6 +20,7 @@ interface Props {
   seed?: CaptureSeed;
   memos: DailyMemos;
   schedules?: DailyMemoSchedules;
+  agenda?: AgendaData;
   existingFingerprints?: ReadonlySet<string>;
   suspended?: boolean;
   onImport: (entries: ChatEntry[], modes: ChatLayouts) => Promise<number>;
@@ -71,7 +74,21 @@ function Screenshot({ file, index }: { file: File; index: number }) {
   </button> : null;
 }
 
-export function ChatImportPanel({ date, seed, memos, schedules, existingFingerprints, suspended, onImport, onUndo }: Props) {
+function ConflictTable({ title, rows, confirmed = false }: { title: string; rows: ImportConflictRow[]; confirmed?: boolean }) {
+  if (!rows.length) return null;
+  return <div className="chat-schedule-conflicts" data-confirmed={confirmed}>
+    <table className="chat-conflict-table">
+      <caption>{title}</caption>
+      <thead><tr><th scope="col">日期</th><th scope="col">时间段</th><th scope="col">事项</th></tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index}>
+        <td><time dateTime={row.date}>{row.date}</time></td><td>{row.time}</td>
+        <td>{row.text}{row.source !== 'calendar' && <small>{row.source === 'batch' ? '本批待导入' : '备忘录'}</small>}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
   const [reference, setReference] = useState(seed?.referenceDate ?? date);
   const [sourceSnapshot, setSourceSnapshot] = useState('');
@@ -445,7 +462,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
 
   const seen = new Set(existingFingerprints);
   const duplicate = new Set<number>();
-  const ready: ChatEntry[] = [];
+  const selected = new Map<number, ChatEntry>();
   let incomplete = 0;
   for (const entry of preview) {
     const confirmed = confirmChatEntry(entry);
@@ -460,10 +477,12 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
     if (seen.has(key)) duplicate.add(entry.id);
     else if (entry.selected) {
       seen.add(key);
-      ready.push(confirmed);
+      selected.set(entry.id, confirmed);
     }
   }
+  const ready = [...selected.values()];
   const plans = planChatLayouts(ready.filter(entry => !entry.quadrant || entry.includeAgenda), schedules, memos);
+  const conflicts = findImportConflicts(agenda, selected, memos, schedules);
   const defaultLayout = (plan: (typeof plans)[string]) => plan.existing ?? plan.suggested;
   const patch = (id: number, changes: Partial<Omit<PreviewRow, 'id'>>) => setPreview(current =>
     current.map(entry => entry.id === id ? { ...entry, ...changes } : entry));
@@ -561,7 +580,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
           const time = timeMode === 'periods' ? (entry.period && periodLabels[entry.period])
             : entry.hour !== undefined && (entry.endTime && !entry.deadline ? `${clock}–${entry.endTime}` : clock);
           const destination = entry.quadrant ? `四宫格 ${quadrantNames[entry.quadrant]}${entry.includeAgenda ? '与日程' : ''}` : '日程';
-          const conflict = entry.selected && !duplicate.has(entry.id) && plan?.conflict;
+          const conflict = conflicts.get(entry.id);
           return <li key={entry.id}>
           <div className="chat-preview-title">
             <input type="checkbox" aria-label={'选择第 ' + (index + 1) + ' 条'} checked={entry.selected && !duplicate.has(entry.id)}
@@ -570,21 +589,26 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
               onChange={event => patch(entry.id, { text: event.target.value })} />
           </div>
           <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || '待补时段'} · {destination}</p>
+          {conflict && <>
+            <ConflictTable title="时间重叠" rows={conflict.overlaps} confirmed />
+            <ConflictTable title="同一时段待核对" rows={conflict.needsReview} />
+          </>}
           <details className="chat-row-options">
-            <summary>编辑{conflict && ' · 时间段布局冲突'}</summary>
+            <summary>编辑</summary>
           <div className="chat-preview-fields">
             <label>保存到 <select value={entry.quadrant ?? 'agenda'} onChange={event => patch(entry.id, { quadrant: quadrants.find(q => q === event.target.value), includeAgenda: false })}>
               <option value="agenda">日程</option>{quadrants.map(q => <option key={q} value={q}>四宫格 · {quadrantNames[q]}</option>)}
             </select></label>
-            {entry.quadrant && <label><input type="checkbox" checked={!!entry.includeAgenda} onChange={event => patch(entry.id, {includeAgenda:event.target.checked})} />同时加入日程</label>}
             <label>{entry.deadline ? '截止日期' : '日期'} <input type="date" value={entry.date ?? ''} onChange={event =>
               patch(entry.id, { date: event.target.value || undefined, suggestedDate: false })} /></label>
+            {entry.quadrant && <label className="chat-include-agenda"><input type="checkbox" checked={!!entry.includeAgenda} onChange={event => patch(entry.id, {includeAgenda:event.target.checked})} />同时加入日程</label>}
             <div className="chat-time-modes" role="group" aria-label="时段模式">
               <button type="button" className="chat-button" aria-pressed={timeMode === 'periods'}
                 onClick={() => patch(entry.id, { timeMode: 'periods' })}>{layoutLabels.periods}</button>
               <button type="button" className="chat-button" aria-pressed={timeMode === 'hourly'}
                 onClick={() => patch(entry.id, { timeMode: 'hourly' })}>{layoutLabels.hourly}</button>
             </div>
+            <div className="chat-time-fields">
             {timeMode === 'periods' ? <label>时段 <select value={entry.period ?? ''} onChange={event => {
               patch(entry.id, { period: memoPeriods.find(value => value === event.target.value), suggestedPeriod: false });
             }}>
@@ -610,15 +634,9 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
               <input type="time" value={entry.endTime ?? ''} onChange={event =>
                 patch(entry.id, { endTime: event.target.value || undefined })} />
             </label>}
-            <button type="button" className="chat-button chat-quiet" aria-label={'移除第 ' + (index + 1) + ' 条'} onClick={() =>
-              setPreview(current => current.filter(item => item.id !== entry.id))}>移除</button>
-          </div>
-          {entry.sourceText && <details className="chat-source-evidence">
-            <summary>原文依据</summary><p>{entry.sourceText}</p>
-          </details>}
-          {conflict && plan && <div className="chat-layout-conflict">
-            <span>时间段布局冲突{plan.existing ? '，当天已有 ' + layoutLabels[plan.existing] + ' 布局' : '，同一天包含时段和具体时间'}</span>
-            <label>当天布局 <select value={layoutChoices[key] ?? defaultLayout(plan)} onChange={event => {
+            </div>
+          {selected.has(entry.id) && plan?.conflict && <label className="chat-layout-choice">
+            当天显示方式 <select value={layoutChoices[key] ?? defaultLayout(plan)} onChange={event => {
               const mode = event.target.value;
               setLayoutChoices(current => {
                 const next = { ...current };
@@ -629,8 +647,15 @@ export function ChatImportPanel({ date, seed, memos, schedules, existingFingerpr
             }}>
               <option value="periods">{layoutLabels.periods}</option>
               <option value="hourly">{layoutLabels.hourly}</option>
-            </select></label>
-          </div>}
+            </select></label>}
+          </div>
+          <div className="chat-row-actions">
+            {entry.sourceText && <details className="chat-source-evidence">
+              <summary>原文依据</summary><p>{entry.sourceText}</p>
+            </details>}
+            <button type="button" className="chat-button chat-quiet" aria-label={'移除第 ' + (index + 1) + ' 条'} onClick={() =>
+              setPreview(current => current.filter(item => item.id !== entry.id))}>移除</button>
+          </div>
           </details>
         </li>;
         })}

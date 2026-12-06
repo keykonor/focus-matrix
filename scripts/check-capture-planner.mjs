@@ -330,7 +330,7 @@ try {
     await wait("document.querySelector('[data-board-period=morning] [data-agenda-id=overnight-regression] input[type=checkbox]')?.checked");
     await wait("document.querySelector('[data-board-period=evening] [data-agenda-id=timed-ddl] .agenda-event-time')?.textContent.includes('18:30')");
     await send('Emulation.setDeviceMetricsOverride',{width:520,height:760,deviceScaleFactor:1,mobile:false});
-    await wait("!matchMedia('(min-width: 1000px)').matches");
+    await wait("document.querySelector('.assistant-frame:not(.split-view)')");
     if (!await evaluate("document.querySelector('.calendar-panel').getClientRects().length")) await click('.calendar-button');
     await wait("document.querySelector('.calendar-panel').getClientRects().length");
     assert.ok(await evaluate("document.querySelector('.calendar-panel').scrollWidth <= document.querySelector('.calendar-panel').clientWidth+1"));
@@ -356,11 +356,13 @@ try {
     await switchCalendar('hourly');
     await wait(`document.querySelector('.agenda-unscheduled [data-agenda-id="${promoted}"]')`);
     await switchCalendar('periods');
+    await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemoSchedules[${JSON.stringify(today)}]?.mode==='periods'`);
     await send('Emulation.setDeviceMetricsOverride',{width:980,height:850,deviceScaleFactor:1,mobile:false});
     await evaluate("document.querySelector('.calendar-panel').scrollTop = 0");
     await screenshot('calendar-periods-dual-view');
     await switchCalendar('hourly');
     await wait("document.querySelector('[data-event-id=timed-ddl]')");
+    await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemoSchedules[${JSON.stringify(today)}]?.mode==='hourly'`);
     await evaluate("document.querySelector('.calendar-panel').scrollTop = 0");
     await screenshot('calendar-hourly-dual-view');
     await send('Emulation.setDeviceMetricsOverride',{width:1200,height:850,deviceScaleFactor:1,mobile:false});
@@ -535,6 +537,47 @@ try {
     assert.ok(added[1].sourceText.includes('安排.docx'));
     assert.ok(added[2].sourceText.includes('review.pdf'));
     await evaluate("sessionStorage.removeItem('chat-check-document-events')");
+  });
+
+  await regression('Import preview lists the overlapping arrangements in aligned columns', async () => {
+    const previous = await saved();
+    const date = '2026-12-09';
+    const stamp = '2026-12-06T00:00:00.000Z';
+    const events = [...previous.agenda.events,
+      { id: 'conflict-event', date, period: 'afternoon', startTime: '14:45', endTime: '15:15', text: '已有项目例会，需同步工程进度和验收安排', completed: false, createdAt: stamp, updatedAt: stamp },
+      { id: 'non-conflict-event', date, period: 'afternoon', startTime: '16:00', endTime: '17:00', text: '紧邻其他项目安排', completed: false, createdAt: stamp, updatedAt: stamp }];
+    const seed = { ...previous, agenda: { ...previous.agenda, events }, dailyMemoSchedules: { ...previous.dailyMemoSchedules, [date]: { mode: 'periods', hours: [15], notes: {} } } };
+    const entry = { kind: 'event', title: '工作汇报', date, time: '15:00', end: '16:00', source: '2026年12月9日15:00–16:00工作汇报' };
+    await evaluate(`sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(seed))}); sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify({events:[entry]}))})`);
+    await send('Page.reload');
+    await click('.import-button');
+    await type('#chat-source',entry.source);
+    await click('.chat-import-zone .chat-primary');
+    await wait("document.querySelector('.chat-preview-title')");
+    const conflictTable = '.chat-schedule-conflicts .chat-conflict-table';
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${conflictTable} tbody td')].map(cell=>cell.textContent.trim())`),
+      [date, '14:45–15:15', '已有项目例会，需同步工程进度和验收安排']);
+    assert.equal(await evaluate("document.querySelector('.chat-row-options').open"),false);
+    await evaluate("document.querySelector('.chat-row-options summary').click()");
+    assert.equal(await evaluate("document.querySelector('.chat-layout-choice select').value"),'periods');
+    for (const width of [1200, 760, 520]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+      assert.ok(await evaluate(`(() => {
+        const fields = [...document.querySelectorAll('.chat-time-fields input')].map(input=>input.getBoundingClientRect());
+        const view = document.querySelector('.chat-import');
+        return fields.length === 2 && Math.abs(fields[0].top-fields[1].top)<1 && Math.abs(fields[0].height-fields[1].height)<1 && view.scrollWidth<=view.clientWidth+1;
+      })()`));
+      await evaluate("document.querySelector('.chat-import-preview').scrollIntoView({block:'nearest'})");
+      await screenshot(`import-conflict-columns-${width}`);
+    }
+    await type('.chat-preview-fields input[type=date]','2026-12-10');
+    await wait("!document.querySelector('.chat-schedule-conflicts')");
+    await type('.chat-preview-fields input[type=date]',date);
+    await wait("document.querySelector('.chat-schedule-conflicts')");
+    await click('.chat-preview-title input[type=checkbox]');
+    await wait("!document.querySelector('.chat-schedule-conflicts')");
+    assert.deepEqual(await saved(),seed);
+    await evaluate(`sessionStorage.removeItem('chat-check-model-output'); sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(previous))})`);
   });
 
   await regression('Small windows use the original layout and resizing keeps the selected date', async () => {

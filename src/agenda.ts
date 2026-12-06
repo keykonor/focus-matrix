@@ -192,6 +192,18 @@ function minutesAt(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 }
 
+export function agendaTimeSpan(event: Pick<CalendarEvent, 'startTime' | 'endTime' | 'deadline'>) {
+  if (event.deadline || !event.startTime) return;
+  const start = minutesAt(event.startTime);
+  const end = event.endTime ? minutesAt(event.endTime) : start + 1;
+  return { start, end: end < start ? end + 1440 : end };
+}
+
+type TimeSpan = NonNullable<ReturnType<typeof agendaTimeSpan>>;
+export function agendaSpansOverlap(a: TimeSpan, b: TimeSpan): boolean {
+  return a.start < b.end && b.start < a.end;
+}
+
 export function agendaLayout(event: CalendarEvent) {
   return event.layout ?? (event.startTime ? 'hourly' : 'periods');
 }
@@ -265,17 +277,16 @@ export function overnightAgendaForDate(agenda: AgendaData, date: string): Agenda
 export function agendaConflicts(agenda: AgendaData, date: string): Array<[string, string]> {
   if (!validDate(date)) return [];
   const ranges = [nearbyDate(date, -1), date].flatMap((key, index) => agendaForDate(agenda, key).flatMap(event => {
-    if (!event.startTime || !event.endTime || event.deadline) return [];
-    const start = minutesAt(event.startTime);
-    let end = minutesAt(event.endTime);
-    if (end < start) end += 1440;
+    const span = event.endTime && agendaTimeSpan(event);
+    if (!span) return [];
+    const { start, end } = span;
     const offset = index === 0 ? -1440 : 0;
     return end + offset > 0 ? [{ id: event.id, start: Math.max(0, start + offset), end: Math.min(1440, end + offset) }] : [];
   }));
   const conflicts: Array<[string, string]> = [];
   ranges.forEach((a, index) => {
     for (const b of ranges.slice(index + 1)) {
-      if (a.id !== b.id && a.start < b.end && b.start < a.end) conflicts.push([a.id, b.id]);
+      if (a.id !== b.id && agendaSpansOverlap(a, b)) conflicts.push([a.id, b.id]);
     }
   });
   return conflicts;
