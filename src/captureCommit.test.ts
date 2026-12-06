@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { captureCommit, planCommit } from './captureCommit';
+import { captureCommit, planCommit, promoteMemoCommit } from './captureCommit';
 import { defaultSettings } from './types';
 import { EMPTY_AGENDA, parseAgenda } from './agenda';
 import type { AppData } from './storage';
@@ -13,6 +13,18 @@ const draft: CaptureDraft = { title: '新任务', date: '', startTime: '', endTi
 let next = 0;
 const id = () => `new-${++next}`;
 describe('narrow capture commits', () => {
+  it('moves a memo into one agenda record and retains adjacent notes, attachments and matrix drafts', () => {
+    const date = '2026-11-18';
+    const dailyMemoSchedules = { [date]: { mode: 'periods' as const, hours: [9], notes: { '9': '小时备忘' }, attachments: { afternoon: '附件' } } };
+    const live = { ...current, dailyMemoSchedules, dailyMemos: { [date]: { morning: '保留', afternoon: '面试\n准备简历', evening: '', updatedAt: stamp } } };
+    const result = promoteMemoCommit(live, baseline, date, 'afternoon', '面试\n准备简历', stamp, () => 'memo');
+    expect(result.persisted.agenda?.events).toMatchObject([{ id: 'memo', date, period: 'afternoon', text: '面试\n准备简历' }]);
+    expect(result.persisted.dailyMemos[date]).toMatchObject({ morning: '保留', afternoon: '' });
+    expect(result.persisted.dailyMemoSchedules).toEqual(dailyMemoSchedules);
+    expect(result.persisted.tasks).toEqual(baseline.tasks);
+    expect(result.visible.tasks).toEqual(current.tasks);
+    expect(() => promoteMemoCommit(result.visible, baseline, date, 'afternoon', '面试\n准备简历', stamp, id)).toThrow();
+  });
   it('adds confirmed tasks without committing unrelated matrix drafts', () => {
     const result = captureCommit(current, baseline, [draft], stamp, id);
     expect(result.persisted.tasks.map(t => t.text)).toEqual(['已提交文字', '新任务']);

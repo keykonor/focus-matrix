@@ -1,5 +1,5 @@
 import { isDateKey, localDateKey } from './calendarModel';
-import { chatEntryFingerprint, type ChatEntry } from './chatImport';
+import { chatEntryFingerprint, chatPeriodForHour, hasDeadlineMarker, type ChatEntry } from './chatImport';
 import type { MemoPeriod } from './types';
 
 export interface CalendarEvent {
@@ -196,6 +196,31 @@ export function agendaLayout(event: CalendarEvent) {
   return event.layout ?? (event.startTime ? 'hourly' : 'periods');
 }
 
+export function agendaPeriod(event: Pick<CalendarEvent, 'startTime' | 'period'>): MemoPeriod {
+  return event.startTime ? chatPeriodForHour(Number(event.startTime.slice(0, 2))) : event.period;
+}
+
+export function isAgendaDeadline(event: Pick<CalendarEvent, 'deadline' | 'startTime' | 'text'>): boolean {
+  // Older imports stored untimed cutoff dates in the title.
+  return event.deadline ?? (!event.startTime && hasDeadlineMarker(event.text));
+}
+
+export function agendaDayMarkers(agenda: AgendaData, date: string, hasPlanNote = false) {
+  let task = hasPlanNote;
+  let deadline = false;
+  if (!validDate(date)) return { task, deadline };
+  const yesterday = nearbyDate(date, -1);
+  for (const event of agenda.events) {
+    if (occursOn(event, date)) {
+      if (isAgendaDeadline(event)) deadline = true;
+      else task = true;
+    }
+    if (!task && crossesMidnight(event) && occursOn(event, yesterday)) task = true;
+    if (task && deadline) break;
+  }
+  return { task, deadline };
+}
+
 export function agendaForDate(agenda: AgendaData, date: string): AgendaOccurrence[] {
   if (!validDate(date)) return [];
   return agenda.events.filter(event => occursOn(event, date))
@@ -228,10 +253,13 @@ function nearbyDate(date: string, offset: number): string {
   return new Date(Date.parse(date) + offset * dayLength).toISOString().slice(0, 10);
 }
 
+function crossesMidnight(event: CalendarEvent) {
+  return event.startTime && event.endTime && event.endTime < event.startTime && event.endTime !== '00:00' && !event.deadline;
+}
+
 export function overnightAgendaForDate(agenda: AgendaData, date: string): AgendaOccurrence[] {
   if (!validDate(date)) return [];
-  return agendaForDate(agenda, nearbyDate(date, -1)).filter(event =>
-    event.startTime && event.endTime && event.endTime < event.startTime && event.endTime !== '00:00' && !event.deadline);
+  return agendaForDate(agenda, nearbyDate(date, -1)).filter(crossesMidnight);
 }
 
 export function agendaConflicts(agenda: AgendaData, date: string): Array<[string, string]> {

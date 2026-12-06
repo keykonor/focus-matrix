@@ -318,27 +318,45 @@ button { cursor: pointer; }
 .month-navigation button:hover { background: rgba(255,255,255,.45); }
 .calendar-weekdays, .calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
 .calendar-weekdays { margin-bottom: 7px; color: #87a293; font-size: 11px; text-align: center; }
-.calendar-day { position: relative; height: 31px; padding: 0 0 2px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: #456d53; font-size: 12px; }
+.calendar-day { position: relative; height: 31px; padding: 0 0 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #456d53; font-size: 12px; }
 .calendar-day:hover { background: rgba(255,255,255,.5); }
 .calendar-day.outside-month { color: #9db3a5; }
 .calendar-day.is-today { border-color: #8cb59b; }
-.calendar-day.is-selected { background: #608a70; color: #fff; }
-.memo-dot { position: absolute; left: calc(50% - 1.5px); bottom: 2px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+.calendar-day.is-selected { background: #286247; color: #fff; }
+.calendar-day-markers { position: absolute; inset: auto 0 3px; display: flex; justify-content: center; gap: 3px; }
+.calendar-panel [data-calendar-marker] { display: inline-block; flex: none; width: 5px; height: 5px; border-radius: 50%; }
+.calendar-panel [data-calendar-marker='task'] { background: #3d75bf; }
+.calendar-panel [data-calendar-marker='deadline'] { background: #8b56bd; }
+.calendar-day.is-selected [data-calendar-marker='task'] { background: #83c4ff; }
+.calendar-day.is-selected [data-calendar-marker='deadline'] { background: #deb2ff; }
+.calendar-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 11px; color: #527464; font-size: 11px; }
+.calendar-legend span { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+.calendar-view-switch { position: sticky; top: 0; z-index: 1; display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 4px; padding: 3px; margin-bottom: 12px; border-radius: 7px; background: #e4eee4; }
+.calendar-view-switch button { min-height: 29px; padding: 5px 10px; border: 1px solid #bdd3c3; border-radius: 5px; background: #f8fbf7; color: #315747; font-size: 12px; }
+.calendar-view-switch button[aria-pressed='true'] { border-color: #286247; background: #286247; color: #fff; }
+.calendar-view-switch button:hover:not([aria-pressed='true']) { background: #fff; }
+.calendar-view-switch button:focus-visible, .calendar-hour-note button:focus-visible { outline: 2px solid #286247; outline-offset: 2px; }
+.calendar-hour-notes { display: grid; gap: 4px; margin: 5px 0 0; padding: 0; list-style: none; }
+.calendar-hour-note { display: flex; align-items: baseline; gap: 8px; color: #497162; font-size: 12px; }
+.calendar-hour-note button { flex: none; padding: 3px 4px; border: 0; border-radius: 3px; color: #286247; background: transparent; font-weight: 650; font-variant-numeric: tabular-nums; }
+.calendar-hour-note button:hover { background: #e4eee4; }
+.calendar-hour-note span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .today-button { padding: 5px 0; border: 0; background: transparent; color: #52795f; font-size: 12px; }
 .today-button:hover { text-decoration: underline; }
 .memo-schedule-button, .memo-schedule-editor button { padding: 6px 10px; border: 1px solid #a8c3b0; border-radius: 4px; color: #416a50; background: rgba(255,255,255,.28); font-size: 12px; }
 .memo-schedule-button:hover, .memo-schedule-editor button:hover { background: rgba(255,255,255,.55); }
 .memo-schedule-editor { padding: 12px; margin-bottom: 16px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.24); color: #416a50; font-size: 12px; }
-.memo-mode-picker, .memo-hour-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.memo-hour-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .memo-hour-tools { display: flex; gap: 8px; margin-left: auto; }
 .memo-schedule-editor fieldset { min-width: 0; margin: 10px 0; padding: 0; border: 0; }
 .memo-hour-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 4px; margin-top: 6px; }
 .memo-hour-options button { padding: 5px; border: 1px solid #bdd3c3; border-radius: 4px; background: transparent; color: #416a50; font-size: 12px; }
-.memo-mode-picker button[aria-pressed='true'], .memo-hour-options button[aria-pressed='true'] { border-color: #7ca88a; background: #e4f1e7; color: #315e40; }
+.memo-hour-options button[aria-pressed='true'] { border-color: #7ca88a; background: #e4f1e7; color: #315e40; }
 .memo-schedule-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .memo-schedule-actions button:disabled { opacity: .55; }
 .diary-section { display:flex; flex-direction:column; gap:7px; margin-top:20px; }
 .diary-heading { display: flex; align-items: baseline; gap: 8px; }
+.diary-narrow-toggle { display: none; }
 .diary-label { color:#547b66; font-size:13px; font-weight:600; }
 .diary-date { color:#87a293; font-size:11px; }
 .diary-text { box-sizing:border-box; width:100%; min-height:110px; padding:8px 6px; border:1px solid rgba(94,143,122,.20); border-radius:3px; background:rgba(255,255,255,.18); color:#365d50; font:inherit; font-size:var(--task-font-size,16px); line-height:1.6; resize:vertical; }
@@ -349,10 +367,11 @@ button { cursor: pointer; }
 .memo-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .memo-eyebrow { margin: 0 0 5px; color: #83a194; font-size: 11px; }
 .memo-heading h2 { margin: 0; color: #376a52; font-size: clamp(19px, 2.5vw, 27px); font-weight: 650; line-height: 1.4; }
-.memo-save-hint { display: flex; align-items: center; gap: 12px; margin: 8px 0 16px; color: #648574; font-size: 11px; }
+.memo-save-hint { display: flex; align-items: center; gap: 12px; margin: 8px 0 7px; color: #648574; font-size: 11px; }
 .memo-section { display: block; margin: 0 0 17px; }
 .memo-label { display: block; color: #547b66; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
 .memo-field-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.memo-field-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .memo-add-file { padding: 3px 6px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.22); color: #416a50; font-size: 11px; }
 .memo-add-file:hover { background: rgba(255,255,255,.55); }
 .memo-afternoon .memo-label { color: #477b7c; }
@@ -482,10 +501,17 @@ button { cursor: pointer; }
   .history-version { padding: 9px 6px; }
   .history-version time { font-size: 10px; }
   .calendar-panel { display: block; }
-  .calendar-sidebar { max-width: 350px; margin: 0 auto; padding-bottom: 15px; }
+  .calendar-sidebar { max-width: 350px; margin: 0 auto; padding-block: 12px; }
   .calendar-hint { display: none; }
-  .calendar-month-header { margin-bottom: 12px; }
-  .daily-memos { border-left: 0; border-top: 1px solid rgba(91,135,108,.10); padding: 19px 25px 24px; }
+  .calendar-month-header { margin-bottom: 5px; }
+  .calendar-weekdays { margin-bottom: 4px; }
+  .calendar-day { height: 26px; }
+  .calendar-legend { margin-top: 7px; }
+  .diary-section { margin-top: 9px; }
+  .diary-narrow-toggle { display: inline-block; margin-inline-start: auto; min-height: 28px; padding: 4px 8px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.3); color: #416a50; font-size: 11px; }
+  .diary-section:not(.is-expanded) .diary-text { display: none; }
+  .daily-memos { border-left: 0; border-top: 1px solid rgba(91,135,108,.10); padding: 14px 20px 24px; }
+  .calendar-view-switch button { min-height: 32px; }
 }
 @media (max-height: 550px) {
   .quadrant { padding-top: 13px; }

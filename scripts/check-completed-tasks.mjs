@@ -567,16 +567,15 @@ try {
   });
   await regression('memo hours persist per day and switching layouts keeps notes', async () => {
     await reloadInteraction([], { calendarOpen: true });
-    await wait("document.querySelector('.calendar-panel [aria-controls=memo-schedule-editor]')");
+    await wait("document.querySelector('[data-calendar-mode=hourly]')");
     const date = await evaluate("document.querySelector('.daily-memos').dataset.selectedDate");
     const openEditor = () => evaluate("(() => { const button = document.querySelector('[aria-controls=memo-schedule-editor]'); button.scrollIntoView({block:'nearest'}); button.click(); })()");
     const chooseMode = async mode => {
-      const label = mode === 'hourly' ? '24 小时' : '早上／下午／晚上';
-      await evaluate(`[...document.querySelectorAll('.memo-mode-picker button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
-      await wait(`document.querySelector('.memo-mode-picker button[aria-pressed="true"]')?.textContent === ${JSON.stringify(label)}`);
+      await evaluate(`document.querySelector('[data-calendar-mode=${mode}]').click()`);
+      await wait(`document.querySelector('[data-calendar-mode=${mode}]')?.getAttribute('aria-pressed') === 'true'`);
     };
     const apply = () => evaluate("document.querySelector('.memo-schedule-apply').click()");
-    await openEditor(); await chooseMode('hourly'); await apply();
+    await chooseMode('hourly');
     await wait("document.querySelectorAll('.memo-hour-9').length === 1");
     assert.equal(await evaluate("document.querySelectorAll('.memo-section[class*=\"memo-hour-\"]').length"), 24);
     await evaluate(`(() => {
@@ -588,7 +587,7 @@ try {
     await wait("document.querySelector('.memo-hour-9 .document-open')?.textContent === '原生拖入.txt'");
     await evaluate(`(() => { const field=document.querySelector('[data-period="hour-9"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'合成小时备忘'); field.dispatchEvent(new Event('input',{bubbles:true})); })()`);
     await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemoSchedules?.[${JSON.stringify(date)}]?.notes?.['9'] === '合成小时备忘'`);
-    await openEditor(); await chooseMode('periods'); await apply();
+    await chooseMode('periods');
     await wait("document.querySelector('[data-period=\"morning\"]') && !document.querySelector('[data-period=\"hour-9\"]')");
     await evaluate(`(() => {
       const field = document.querySelector('.memo-morning textarea');
@@ -601,7 +600,7 @@ try {
       field.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: link }));
     })()`);
     await wait("document.querySelector('.memo-morning .task-image-preview') && document.querySelector('.memo-morning textarea')?.value.includes('https://example.com/memo') && !document.querySelector('.memo-morning .task-link')");
-    await openEditor(); await chooseMode('hourly');
+    await chooseMode('hourly'); await openEditor();
     await wait("document.querySelectorAll('.memo-hour-options button').length === 24");
     await send('Emulation.setDeviceMetricsOverride', { width: 520, height: 360, deviceScaleFactor: 1, mobile: false });
     assert.equal(await evaluate(`(() => {
@@ -614,7 +613,7 @@ try {
     await wait("document.querySelectorAll('.memo-hour-options button[aria-pressed=true]').length === 0 && document.querySelector('.memo-schedule-apply').disabled");
     await evaluate("document.querySelector('.memo-hour-tools button:first-child').click()");
     await wait("document.querySelectorAll('.memo-hour-options button[aria-pressed=true]').length === 24 && !document.querySelector('.memo-schedule-apply').disabled");
-    await click('.memo-hour-options button:nth-child(9)');
+    await evaluate("document.querySelector('.memo-hour-options button:nth-child(9)').click()");
     await wait("document.querySelector('.memo-hour-options button:nth-child(9)')?.getAttribute('aria-pressed') === 'false'");
     await apply();
     await wait("document.querySelector('[data-period=\"hour-9\"]')?.value === '合成小时备忘' && !document.querySelector('[data-period=\"hour-8\"]')");
@@ -627,7 +626,7 @@ try {
     await wait("document.querySelector('[data-period=\"hour-9\"]')?.value === '合成小时备忘' && !document.querySelector('[data-period=\"hour-8\"]')");
     await wait("!document.querySelector('.memo-morning') && document.querySelector('.memo-hour-9 .document-open')");
     await evaluate("document.querySelector('.memo-hour-9 .document-open').click()");
-    await openEditor(); await chooseMode('periods'); await apply();
+    await chooseMode('periods');
     await wait("document.querySelector('.memo-morning .task-image-preview') && !document.querySelector('.memo-hour-9')");
     await evaluate(`(() => {
       const field=document.querySelector('.memo-morning textarea'); field.focus();
@@ -715,7 +714,8 @@ try {
     await wait("document.querySelector('[data-date=\"2026-10-19\"]')");
     await evaluate("document.querySelector('[data-date=\"2026-10-19\"]').click()");
     await wait("document.querySelector('.daily-memos')?.dataset.selectedDate === '2026-10-19'");
-    assert.equal(await evaluate("document.querySelectorAll('.agenda-item').length"), periods.agenda.events.filter(e => e.date === '2026-10-19' && (e.layout === 'periods' || !e.startTime)).length);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.agenda-item')].map(row => row.dataset.agendaId).sort()"),
+      periods.agenda.events.filter(e => e.date === '2026-10-19').map(e => e.id).sort(), 'three-period view includes all appointments on that date');
     await openImport();
     await evaluate("document.querySelector('.chat-preview-actions .chat-quiet').click()");
     await wait(`${persisted}.agenda.batches[1]?.undoneAt && ${persisted}.agenda.events.length === 2`);

@@ -45,6 +45,10 @@ export function chatPeriodForHour(hour: number): MemoPeriod {
   return hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
 }
 
+export function hasDeadlineMarker(text: string): boolean {
+  return /(?:（截止）|\(截止\)|截止)[。！.!]?\s*$/u.test(text);
+}
+
 export function confirmChatEntry(preview: ChatPreview): ChatEntry | undefined {
   const { date, period, hour, minute, endTime, deadline, text, timeMode, sourceText } = preview;
   const value = text.trim();
@@ -56,7 +60,7 @@ export function confirmChatEntry(preview: ChatPreview): ChatEntry | undefined {
   const metadata = { description: value, ...(start && { startTime: start }), ...(end && { endTime: end }),
     ...(deadline && start && { deadline }), ...(sourceText && { sourceText }) };
   if (timeMode === 'periods' || (!timeMode && (hour === undefined || minute === undefined))) {
-    const description = deadline && !start && !value.includes('截止') ? value + '（截止）' : value;
+    const description = deadline && !start && !hasDeadlineMarker(value) ? value + '（截止）' : value;
     return period ? { date, period, text: description, ...metadata, description } : undefined;
   }
   if (hour === undefined || !start || (endTime && !deadline && !end)) return;

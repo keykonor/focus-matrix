@@ -12,7 +12,7 @@ import './assistant.css';
 import { Quadrant } from './components/Quadrant';
 import { SettingsModal } from './components/SettingsModal';
 import { CapturePanel, type CaptureSeed } from './components/CapturePanel';
-import { captureCommit, planCommit, type CaptureCommit } from './captureCommit';
+import { captureCommit, planCommit, promoteMemoCommit, type CaptureCommit } from './captureCommit';
 import type { CaptureDraft } from './captureModel';
 import type { PlanRequest } from './components/DayPlanner';
 import { TitleBar } from './components/TitleBar';
@@ -458,6 +458,7 @@ export default function App() {
       if (committed.count) {
         dataRef.current = committed.visible;
         setTasks(committed.visible.tasks); setAgenda(committed.visible.agenda);
+        setDailyMemos(committed.visible.dailyMemos);
         setDailyMemoSchedules(committed.visible.dailyMemoSchedules);
         setSaveError(false); setSavedRevision(value => value + 1);
       }
@@ -471,6 +472,12 @@ export default function App() {
     captureCommit(current, baseline, drafts, new Date().toISOString(), () => crypto.randomUUID()));
   const planDay = async (request: PlanRequest) => { await commitCaptureChange((current, baseline) =>
     planCommit(current, baseline, request, new Date().toISOString(), () => crypto.randomUUID())); };
+  const promoteMemo = async (date: string, period: MemoPeriod, text: string) => {
+    try {
+      await commitCaptureChange((current, baseline) => promoteMemoCommit(current, baseline, date, period, text, new Date().toISOString(), () => crypto.randomUUID()));
+      setSaveNotice('备忘录已转为日程，可继续安排具体时间');
+    } catch (error) { setSaveNotice(error instanceof Error ? error.message : '转换未保存，请重试。'); }
+  };
   const captureToImport = (seed: CaptureSeed) => {
     if (!canEdit()) return;
     setImportSeed(seed); setCaptureOpen(false);
@@ -702,7 +709,7 @@ export default function App() {
         if (target) void onPlaceTask(id, target);
       }}>
         <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
-          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask}
+          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask} onPromoteMemo={promoteMemo}
           placed={placed} onPlaceEvent={splitView ? onPlaceEvent : undefined} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
             if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
           }} onDiaryChange={updateDiary} onChange={updateMemo} />

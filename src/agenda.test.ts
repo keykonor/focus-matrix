@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agendaConflicts, agendaForDate, dueReminders, EMPTY_AGENDA, importAgendaEntries, parseAgenda, setAgendaCompletion, undoAgendaImport } from './agenda';
+import { agendaConflicts, agendaForDate, agendaDayMarkers, agendaPeriod, dueReminders, EMPTY_AGENDA, importAgendaEntries, parseAgenda, setAgendaCompletion, undoAgendaImport } from './agenda';
 
 const date = '2028-02-29';
 const now = '2028-02-29T00:00:00.000Z';
@@ -10,6 +10,27 @@ function imported(entries = [timed]) {
   return importAgendaEntries(EMPTY_AGENDA, entries, now, () => String(++id));
 }
 describe('agenda', () => {
+  it('groups precise appointments by clock and leaves untimed appointments in their chosen period', () => {
+    expect(agendaPeriod({ startTime: '11:59', period: 'evening' })).toBe('morning');
+    expect(agendaPeriod({ startTime: '12:00', period: 'morning' })).toBe('afternoon');
+    expect(agendaPeriod({ startTime: '18:00', period: 'afternoon' })).toBe('evening');
+    expect(agendaPeriod({ period: 'evening' })).toBe('evening');
+  });
+
+  it('combines independent calendar markers including old date-only deadlines and overnight work', () => {
+    const event = imported().agenda.events[0];
+    const data = { ...EMPTY_AGENDA, events: [
+      { ...event, batchId: undefined, date: '2028-02-28', startTime: '23:30', endTime: '00:15' },
+      { ...event, id: 'legacy-deadline', batchId: undefined, startTime: undefined, endTime: undefined, text: '报名（截止）', repeat: 'daily' as const },
+      { ...event, id: 'timed-deadline', batchId: undefined, date: '2028-03-02', startTime: '18:00', endTime: undefined, deadline: true },
+    ] };
+    expect(agendaDayMarkers(data, date)).toEqual({ task: true, deadline: true });
+    expect(agendaDayMarkers(data, '2028-03-01')).toEqual({ task: false, deadline: true });
+    expect(agendaDayMarkers(data, '2028-02-28')).toEqual({ task: true, deadline: false });
+    expect(agendaDayMarkers(data, '2028-02-27', true)).toEqual({ task: true, deadline: false });
+    expect(agendaDayMarkers(data, '2028-02-27')).toEqual({ task: false, deadline: false });
+  });
+
   it('deduplicates equivalent descriptions and preserves precise ranges', () => {
     const result = imported([timed, { ...timed, text: '  事项  ' }]);
     expect(result.count).toBe(1);

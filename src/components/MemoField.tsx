@@ -13,6 +13,7 @@ interface Props {
   text: string;
   attachments: string;
   children?: ReactNode;
+  actions?: ReactNode;
   onChange: (text: string) => void;
   onAttachmentsChange: (update: (current: string) => string) => void;
 }
@@ -21,7 +22,7 @@ type ImportedFile = TaskDocument & { kind?: string };
 type NativeDrop = { id?: string; text?: string };
 const fileTypes = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.rtf,.odt,.ods,.odp,.png,.jpg,.jpeg,.gif,.webp';
 
-export function MemoField({ period, label, text, attachments, children, onChange, onAttachmentsChange }: Props) {
+export function MemoField({ period, label, text, attachments, children, actions, onChange, onAttachmentsChange }: Props) {
   const row = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -99,8 +100,10 @@ export function MemoField({ period, label, text, attachments, children, onChange
     }}>
     <div className="memo-field-heading">
       <label className="memo-label" htmlFor={`memo-field-${period}`}>{label}</label>
-      <button type="button" className="memo-add-file" disabled={busy} aria-label={`${label}添加附件`}
-        onClick={() => picker.current?.click()}>添加附件</button>
+      <div className="memo-field-actions">{actions}
+        <button type="button" className="memo-add-file" disabled={busy} aria-label={`${label}添加附件`}
+          onClick={() => picker.current?.click()}>添加附件</button>
+      </div>
       <input ref={picker} type="file" hidden multiple accept={fileTypes} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
         event.currentTarget.value = '';

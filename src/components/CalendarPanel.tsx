@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { dateFromKey, hasMemo, monthDays, shiftMonth } from '../calendarModel';
 import { memoPeriods, type DailyMemos, type MemoPeriod, type Task } from '../types';
-import { setAgendaCompletion, agendaForDate, EMPTY_AGENDA, type AgendaData } from '../agenda';
+import { setAgendaCompletion, agendaDayMarkers, agendaForDate, EMPTY_AGENDA, type AgendaData } from '../agenda';
+import { chatPeriodForHour } from '../chatImport';
 import { defaultMemoSchedule, hourLabel, memoHours, type DailyMemoSchedules, type MemoSchedule } from '../memoSchedule';
 import { MemoField } from './MemoField';
 import { DayPlanner, type PlanRequest } from './DayPlanner';
@@ -29,12 +30,13 @@ interface Props {
   onAgendaChange?: (next: AgendaData) => void;
   onUpdateAgendaText?: (id: string, text: string) => void;
   onCreateAgendaTask?: (eventId: string) => void;
+  onPromoteMemo?: (date: string, period: MemoPeriod, text: string) => Promise<void>;
   importOpen?: boolean;
 }
 
 export function CalendarPanel({
   today, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
-  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, importOpen,
+  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, onPromoteMemo, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
   const [editEventId, setEditEventId] = useState<string>();
@@ -44,13 +46,14 @@ export function CalendarPanel({
   }, [jump, selectedDate]);
   useEffect(() => { onSelectedDateChange?.(selectedDate); }, [selectedDate, onSelectedDateChange]);
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [diaryExpanded, setDiaryExpanded] = useState(false);
   useEffect(() => {
     if (!placed) return;
     setSelectedDate(placed.date);
     setMonth(placed.date.slice(0, 7));
     setJump({ ...placed, field: '' });
   }, [placed]);
-  const [editingSchedule, setEditingSchedule] = useState<{ date: string; mode: MemoSchedule['mode']; hours: number[] }>();
+  const [editingSchedule, setEditingSchedule] = useState<{ date: string; hours: number[] }>();
   const previousToday = useRef(today);
   useEffect(() => {
     const previous = previousToday.current;
@@ -62,14 +65,24 @@ export function CalendarPanel({
       previousToday.current = today;
     }
   }, [today, selectedDate]);
-  const selectDate = (date: string) => { setJump(undefined); setSelectedDate(date); setMonth(date.slice(0, 7)); };
+  const selectDate = (date: string) => {
+    setJump(undefined); setEditingSchedule(undefined); setSelectedDate(date); setMonth(date.slice(0, 7));
+  };
   const selected = dateFromKey(selectedDate);
   const schedule = schedules?.[selectedDate] ?? defaultMemoSchedule;
   const mode = jump?.date === selectedDate ? jump.mode : schedule.mode;
-  const draft = editingSchedule?.date === selectedDate ? editingSchedule : undefined;
-  const hasRecords = (date: string) => hasMemo(memos[date]) || Boolean(diaries[date]) ||
+  const draft = mode === 'hourly' && editingSchedule?.date === selectedDate ? editingSchedule : undefined;
+  const switchMode = (next: MemoSchedule['mode']) => {
+    setJump(undefined); setEditingSchedule(undefined);
+    if (schedule.mode !== next) onScheduleChange(selectedDate, current => ({ ...current, mode: next }));
+  };
+  const jumpTo = (nextMode: MemoSchedule['mode'], field: string) => {
+    setEditingSchedule(undefined);
+    setJump({ date: selectedDate, mode: nextMode, field });
+  };
+  const hasPlanNotes = (date: string) => hasMemo(memos[date]) ||
     Object.values(schedules?.[date]?.notes ?? {}).some(text => text.trim()) ||
-    Object.values(schedules?.[date]?.attachments ?? {}).some(Boolean) || agendaForDate(agenda, date).length > 0;
+    Object.values(schedules?.[date]?.attachments ?? {}).some(Boolean);
   const occupiedPeriods = memoPeriods.filter(period => memos[selectedDate]?.[period]?.trim() || schedule.attachments?.[period]);
   const occupiedHours = memoHours.filter(hour => schedule.notes[hour]?.trim() || schedule.attachments?.[`hour-${hour}`]);
   const updateAttachments = (period: string, update: (current: string) => string) => onScheduleChange(selectedDate, current => {
@@ -79,6 +92,26 @@ export function CalendarPanel({
     else delete attachments[period];
     return { ...current, attachments };
   });
+  const renderPeriod = (period: MemoPeriod, events?: ReactNode) => {
+    const text = memos[selectedDate]?.[period] ?? '';
+    const hours = occupiedHours.filter(hour => chatPeriodForHour(hour) === period);
+    return <div data-board-period={period} key={`${selectedDate}-${period}`}>
+      <MemoField period={period} label={periodNames[period]} text={text}
+        attachments={schedule.attachments?.[period] ?? ''}
+        actions={text.trim() && onPromoteMemo && <button type="button" className="memo-add-file memo-promote"
+          onClick={() => void onPromoteMemo(selectedDate, period, text)}>转为日程</button>}
+        onAttachmentsChange={update => updateAttachments(period, update)}
+        onChange={value => onChange(selectedDate, period, value)}>
+        {events}
+        {hours.length > 0 && <ul className="calendar-hour-notes" aria-label={`${periodNames[period]}的小时备忘录`}>
+          {hours.map(hour => <li className="calendar-hour-note" key={hour}>
+            <button type="button" onClick={() => jumpTo('hourly', `hour-${hour}`)} aria-label={`查看 ${hourLabel(hour)} 备忘录`}>{hourLabel(hour)}</button>
+            <span>{schedule.notes[hour] || '有附件'}</span>
+          </li>)}
+        </ul>}
+      </MemoField>
+    </div>;
+  };
   if (importOpen) return null;
   return <main className="calendar-panel" aria-label="日期与每日备忘录">
     <aside className="calendar-sidebar" aria-label="月历">
@@ -91,40 +124,51 @@ export function CalendarPanel({
       </div>
       <div className="calendar-weekdays" aria-hidden="true">{weekdays.map((day) => <span key={day}>{day}</span>)}</div>
       <div className="calendar-days" aria-label="选择日期">
-        {monthDays(month).map((date) => <button key={date} type="button" data-date={date}
-          className={`calendar-day${date.startsWith(month) ? '' : ' outside-month'}${date === today ? ' is-today' : ''}${date === selectedDate ? ' is-selected' : ''}`}
-          aria-label={`${date}${hasRecords(date) ? '，有记录' : ''}`}
-          aria-pressed={date === selectedDate} aria-current={date === today ? 'date' : undefined}
-          onClick={() => selectDate(date)}>
-          <span>{Number(date.slice(8))}</span>{hasRecords(date) && <i className="memo-dot" aria-hidden="true" />}
-        </button>)}
+        {monthDays(month).map(date => {
+          const { task, deadline } = agendaDayMarkers(agenda, date, hasPlanNotes(date));
+          return <button key={date} type="button" data-date={date}
+            className={`calendar-day${date.startsWith(month) ? '' : ' outside-month'}${date === today ? ' is-today' : ''}${date === selectedDate ? ' is-selected' : ''}`}
+            aria-label={`${date}${task ? '，有当日任务' : ''}${deadline ? '，有截止事项' : ''}`}
+            aria-pressed={date === selectedDate} aria-current={date === today ? 'date' : undefined}
+            onClick={() => selectDate(date)}>
+            <span>{Number(date.slice(8))}</span>
+            {(task || deadline) && <span className="calendar-day-markers" aria-hidden="true">
+              {task && <i data-calendar-marker="task" />}{deadline && <i data-calendar-marker="deadline" />}
+            </span>}
+          </button>;
+        })}
       </div>
-      <label className="diary-section"><span className="diary-heading">
-        <span className="diary-label">当日日记</span>
-        <span className="diary-date">{dateFormatter.format(selected)}</span></span>
-        <textarea className="diary-text" aria-label="当日日记" placeholder="写下这一天…" value={diaries[selectedDate] ?? ''}
+      <div className="calendar-legend" aria-label="日期标记图例">
+        <span><i data-calendar-marker="task" aria-hidden="true" />当日任务</span>
+        <span><i data-calendar-marker="deadline" aria-hidden="true" />DDL 截止</span>
+      </div>
+      <section className={`diary-section${diaryExpanded ? ' is-expanded' : ''}`}>
+        <div className="diary-heading">
+          <label className="diary-label" htmlFor="calendar-diary">当日日记</label>
+          <span className="diary-date">{dateFormatter.format(selected)}</span>
+          <button type="button" className="diary-narrow-toggle" aria-controls="calendar-diary" aria-expanded={diaryExpanded}
+            onClick={() => setDiaryExpanded(value => !value)}>{diaryExpanded ? '收起' : '展开'}</button>
+        </div>
+        <textarea id="calendar-diary" className="diary-text" placeholder="写下这一天…" value={diaries[selectedDate] ?? ''}
           onChange={event => onDiaryChange(selectedDate, event.target.value)} />
-      </label>
+      </section>
     </aside>
     <section className="daily-memos" aria-labelledby="memo-date-heading" data-selected-date={selectedDate}>
       <div className="memo-heading">
-        <div><p className="memo-eyebrow">{mode === 'hourly' ? '规划这一天 · Plan your day' : `${selected.getFullYear()} · 每日备忘录`}</p><h2 id="memo-date-heading">{dateFormatter.format(selected)}</h2></div>
-        <div className="memo-heading-actions">
+        <div><p className="memo-eyebrow">{selected.getFullYear()} · 每日备忘录</p><h2 id="memo-date-heading">{dateFormatter.format(selected)}</h2></div>
+        {mode === 'hourly' && <div className="memo-heading-actions">
         <button type="button" className="memo-schedule-button" aria-expanded={Boolean(draft)} aria-controls="memo-schedule-editor"
-          onClick={() => setEditingSchedule(draft ? undefined : { date: selectedDate, mode: schedule.mode, hours: schedule.hours })}>
-          编辑时间段
-        </button></div>
+          onClick={() => setEditingSchedule(draft ? undefined : { date: selectedDate, hours: schedule.hours })}>
+          显示小时
+        </button></div>}
       </div>
       <div className="memo-save-hint"><span>自动保存</span><button type="button" className="today-button" onClick={() => selectDate(today)}>回到今天</button></div>
+      <div className="calendar-view-switch" role="group" aria-label="日程视图">
+        <button type="button" data-calendar-mode="periods" aria-pressed={mode === 'periods'} onClick={() => switchMode('periods')}>早上 / 下午 / 晚上</button>
+        <button type="button" data-calendar-mode="hourly" aria-pressed={mode === 'hourly'} onClick={() => switchMode('hourly')}>24 小时</button>
+      </div>
       {draft && <section className="memo-schedule-editor" id="memo-schedule-editor" aria-label="当日时间段设置">
-        <div className="memo-mode-picker" role="group" aria-label="排列方式">
-          <span aria-hidden="true">排列方式</span>
-          <button type="button" aria-pressed={draft.mode === 'hourly'}
-            onClick={() => setEditingSchedule({ ...draft, mode: 'hourly' })}>24 小时</button>
-          <button type="button" aria-pressed={draft.mode === 'periods'}
-            onClick={() => setEditingSchedule({ ...draft, mode: 'periods' })}>早上／下午／晚上</button>
-        </div>
-        {draft.mode === 'hourly' && <fieldset aria-label="选择显示的小时">
+        <fieldset aria-label="选择显示的小时">
           <div className="memo-hour-heading">
             <span>选择显示的小时</span>
             <div className="memo-hour-tools">
@@ -138,19 +182,18 @@ export function CalendarPanel({
                 [...draft.hours, hour].sort((a, b) => a - b);
               setEditingSchedule({ ...draft, hours });
             }}>{hourLabel(hour)}</button>)}</div>
-        </fieldset>}
+        </fieldset>
         <div className="memo-schedule-actions">
           <button type="button" onClick={() => setEditingSchedule(undefined)}>取消</button>
-          <button type="button" className="memo-schedule-apply" disabled={draft.mode === 'hourly' && !draft.hours.length} onClick={() => {
-            onScheduleChange(selectedDate, current => ({ ...current, mode: draft.mode, hours: draft.hours.length ? draft.hours : current.hours }));
-            setJump(undefined);
+          <button type="button" className="memo-schedule-apply" disabled={!draft.hours.length} onClick={() => {
+            onScheduleChange(selectedDate, current => ({ ...current, hours: draft.hours }));
             setEditingSchedule(undefined);
           }}>应用</button>
         </div>
       </section>}
       {onAgendaChange && <AgendaPanel onPlaceEvent={onPlaceEvent} key={selectedDate + mode} date={selectedDate} mode={mode} agenda={agenda} tasks={tasks}
         occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
-        onJump={(nextMode, field) => setJump({ date: selectedDate, mode: nextMode, field })}
+        renderPeriod={renderPeriod} onJump={jumpTo}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
       {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onUpdateText={onUpdateAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
@@ -164,12 +207,7 @@ export function CalendarPanel({
         renderMemo={(hour, events) => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
           attachments={schedule.attachments?.[`hour-${hour}`] ?? ''} onAttachmentsChange={update => updateAttachments(`hour-${hour}`, update)}
           onChange={text => onScheduleChange(selectedDate, current => ({ ...current, notes: { ...current.notes, [hour]: text } }))}>{events}</MemoField>} />}
-      {mode === 'periods' && memoPeriods.map(period => <div data-board-period={period} key={`${selectedDate}-${period}`}>
-        <MemoField period={period} label={periodNames[period]} text={memos[selectedDate]?.[period] ?? ''}
-          attachments={schedule.attachments?.[period] ?? ''}
-          onAttachmentsChange={update => updateAttachments(period, update)}
-          onChange={text => onChange(selectedDate, period, text)} />
-      </div>)}
+      {mode === 'periods' && !onAgendaChange && memoPeriods.map(period => renderPeriod(period))}
     </section>
   </main>;
 }

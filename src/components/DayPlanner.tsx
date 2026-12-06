@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { agendaLayout, agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
+import { agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
 import { isDateKey } from '../calendarModel';
 import { ALL_PLANNER_HOURS, movedEndTime, timeMinutes, visiblePlannerHours, type PlanRequest, type TimedItem } from '../dayPlanner';
 import { BoardEventHandle, type EventToQuadrant } from './BoardEventHandle';
@@ -51,7 +51,7 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
   const eventsByHour = new Map<number, AgendaOccurrence[]>();
   const timed: TimedItem[] = [];
   for (const event of [...continued, ...occurrences]) {
-    if (!event.startTime || agendaLayout(event) !== 'hourly') continue;
+    if (!event.startTime) continue;
     const continuation = event.occurrenceDate !== date;
     const hour = continuation ? 0 : Number(event.startTime.slice(0, 2));
     const group = eventsByHour.get(hour) ?? [];
@@ -136,7 +136,7 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
           setEventText(event.text);
           setDeleteId(undefined);
         }}>
-        <span className="planner-block-time">{time}</span>
+        <span className="planner-block-time" data-deadline={event.deadline || undefined}>{time}</span>
         <span className="planner-block-title">{event.text}</span>
       </button>
       {selected === key && <section className="planner-selection" aria-label="已选日程">

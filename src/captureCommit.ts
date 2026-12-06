@@ -1,10 +1,11 @@
-import { EMPTY_AGENDA, importAgendaEntries, parseAgenda, type CalendarEvent } from './agenda';
-import { chatPeriodForHour, type ChatEntry } from './chatImport';
+import { EMPTY_AGENDA, importAgendaEntries, isAgendaDeadline, parseAgenda, type CalendarEvent } from './agenda';
+import { chatPeriodForHour, hasDeadlineMarker, type ChatEntry } from './chatImport';
 import { readyCapture, type CaptureDraft } from './captureModel';
-import { isDateKey } from './calendarModel';
+import { changeMemo, isDateKey } from './calendarModel';
 import { defaultMemoSchedule } from './memoSchedule';
 import type { AppData } from './storage';
 import type { PlanRequest } from './components/DayPlanner';
+import type { MemoPeriod } from './types';
 
 export interface CaptureCommit { persisted: AppData; visible: AppData; count: number }
 const time = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -29,13 +30,20 @@ export function captureCommit(current: AppData, baseline: AppData, drafts: Captu
   }));
   const entries: ChatEntry[] = drafts.filter(draft => draft.target === 'agenda').map(draft => ({
     date: draft.date, period: draft.startTime ? chatPeriodForHour(Number(draft.startTime.slice(0, 2))) : draft.period,
-    text: draft.title.trim(), description: draft.title.trim() + (draft.deadline && !draft.startTime && !/截止/.test(draft.title) ? '（截止）' : ''), ...(draft.startTime && { startTime: draft.startTime, hour: Number(draft.startTime.slice(0, 2)) }),
+    text: draft.title.trim(), description: draft.title.trim() + (draft.deadline && !draft.startTime && !hasDeadlineMarker(draft.title) ? '（截止）' : ''), ...(draft.startTime && { startTime: draft.startTime, hour: Number(draft.startTime.slice(0, 2)) }),
     ...(draft.endTime && !draft.deadline && { endTime: draft.endTime }),
     ...(draft.deadline && draft.startTime && { deadline: true }), sourceText: draft.sourceText,
   }));
   const imported = importAgendaEntries(current.agenda ?? EMPTY_AGENDA, entries, now, createId);
   const visible = includeHours({ ...current, tasks: [...current.tasks, ...added], agenda: imported.agenda }, entries);
   return result(current, baseline, visible, added, added.length + imported.count);
+}
+export function promoteMemoCommit(current: AppData, baseline: AppData, date: string, period: MemoPeriod, text: string, now: string, createId: () => string): CaptureCommit {
+  if (!text.trim() || current.dailyMemos[date]?.[period] !== text) throw Error('备忘录内容已变更，请重新选择。');
+  const agenda = current.agenda ?? EMPTY_AGENDA;
+  const event: CalendarEvent = { id: createId(), date, period, text, completed: false, createdAt: now, updatedAt: now };
+  const next = parseAgenda({ ...agenda, events: [...agenda.events, event] });
+  return result(current, baseline, { ...current, agenda: next, dailyMemos: changeMemo(current.dailyMemos, date, period, '') });
 }
 export function planCommit(current: AppData, baseline: AppData, request: PlanRequest, now: string, createId: () => string): CaptureCommit {
   if (!isDateKey(request.date) || !time(request.startTime) || (request.endTime && (!time(request.endTime) || request.endTime === request.startTime))) throw Error('请核对日期和起止时间。');
@@ -50,8 +58,10 @@ export function planCommit(current: AppData, baseline: AppData, request: PlanReq
   if (!source && agenda.events.some(event => event.taskId === task?.id && event.date === request.date)) throw Error('此任务当天已有日程，请编辑已有安排。');
   const seriesDate = source?.repeat && source.repeat !== 'none'
     ? new Date(Date.parse(source.date) + Date.parse(request.date) - Date.parse(request.occurrenceDate ?? source.date)).toISOString().slice(0, 10) : request.date;
+  const deadline = source && isAgendaDeadline(source);
   const event: CalendarEvent = source ? { ...source, date: seriesDate,
-    startTime: request.startTime, endTime: source.deadline ? undefined : request.endTime,
+    startTime: request.startTime, endTime: deadline ? undefined : request.endTime,
+    deadline: deadline ? true : source.deadline,
     period: chatPeriodForHour(Number(request.startTime.slice(0, 2))), updatedAt: now } : {
     id: createId(), text: task!.text, date: request.date, startTime: request.startTime, endTime: request.endTime,
     period: chatPeriodForHour(Number(request.startTime.slice(0, 2))), taskId: task!.id, completed: task!.completed, createdAt: now, updatedAt: now,
