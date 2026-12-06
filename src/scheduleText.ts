@@ -24,6 +24,24 @@ export function splitScheduleText(source: string): string[] {
   return chunks;
 }
 
+export function scheduleBatches(sources: readonly { name?: string; text: string }[]) {
+  const batches: { text: string; document: boolean }[] = [];
+  for (const source of sources) {
+    const name = source.name?.replace(/[\r\n】]/g, ' ').slice(0, 255);
+    for (const chunk of splitScheduleText(source.text)) {
+      const text = name ? `【文档 ${name}】\n${chunk}` : chunk;
+      const batch = batches.at(-1);
+      if (batch && batch.text.length + text.length + 2 <= chunkSize) {
+        batch.text += '\n\n' + text;
+        batch.document ||= Boolean(name);
+      } else {
+        batches.push({ text, document:Boolean(name) });
+      }
+    }
+  }
+  return batches;
+}
+
 export function mergeSchedulePreviews(entries: ChatPreview[]): ChatPreview[] {
   const unique = new Map<string, ChatPreview>();
   for (const entry of entries) {

@@ -3,8 +3,6 @@ use std::{path::Path, process::Stdio, time::Duration};
 use tauri::Manager;
 use tokio::io::AsyncWriteExt;
 
-const PROMPT: &str = include_str!("chat_extraction_prompt.txt");
-const SCHEMA: &str = include_str!("chat_extraction_schema.json");
 const RUNNER: &str = concat!(
     include_str!("../../scripts/cloud-ai/ai.mjs"), "\n",
     include_str!("../../scripts/cloud-ai/local.mjs")
@@ -85,7 +83,7 @@ pub async fn get_cloud_chat_models(app: tauri::AppHandle) -> Result<Value, Strin
 
 pub async fn extract(directory: &Path, selection: String, task: String, input: String) -> Result<String, String> {
     let input: Value = serde_json::from_str(&input).map_err(|_| "提取正文格式无效。")?;
-    let instructions = format!("{PROMPT}\n只返回一个 JSON 对象。字段定义为：\n{}", SCHEMA.trim_start_matches('\u{feff}'));
+    let instructions = crate::chat_extraction::schedule_prompt(&task, input["images"].is_array());
     let reply = call_runner(directory, json!({
         "action":"extract", "selection":selection, "task":task, "input":input, "instructions":instructions,
     })).await?;

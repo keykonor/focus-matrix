@@ -147,12 +147,13 @@ export function importAgendaEntries(agenda: AgendaData, entries: readonly Agenda
   let batchId: string | undefined;
   for (const entry of entries) {
     const legacy = entry.hour === undefined ? null : /^(\d\d:\d\d)(?:(?:–|-)(\d\d:\d\d)|( 前))?\s+/.exec(entry.text);
-    const { date, period, sourceText } = entry;
+    const { date, period, sourceText, remindMinutes, repeat } = entry;
     const startTime = entry.startTime ?? legacy?.[1];
     const endTime = entry.endTime ?? legacy?.[2];
     const deadline = entry.deadline ?? (legacy?.[3] ? true : undefined);
     const text = (entry.description ?? (legacy ? entry.text.slice(legacy[0].length) : entry.text)).trim();
-    const fields = { ...(startTime && entry.hour === undefined && { layout: 'periods' as const }), date, period, startTime, endTime, deadline, sourceText, text, createdAt: now, updatedAt: now, completed: false };
+    const fields = { ...(startTime && entry.hour === undefined && { layout: 'periods' as const }), date, period, startTime, endTime, deadline, sourceText, text,
+      ...(remindMinutes !== undefined && { remindMinutes }), ...(repeat && { repeat }), createdAt: now, updatedAt: now, completed: false };
     const key = chatEntryFingerprint(fields);
     if (keys.has(key)) continue;
     batchId ??= createId();

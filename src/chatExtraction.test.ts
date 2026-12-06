@@ -1,9 +1,44 @@
-import { splitScheduleText, mergeSchedulePreviews } from './scheduleText';
+import { splitScheduleText, mergeSchedulePreviews, scheduleBatches } from './scheduleText';
 import { describe, expect, it } from 'vitest';
-import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents } from './chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewVisionEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  it('keeps the calendar out of an input without weekdays', () => {
+    expect(JSON.parse(buildChatExtractionInput('12月12日 15:00 开会','2026-12-06')).calendar).toEqual([]);
+  });
+
+  it('validates visual evidence, calculates dates and marks ambiguous dates', () => {
+    const response = JSON.stringify({
+      imageSources:['12月12日 15:00开会，提前15分钟提醒\n12月13日或14日 09:00参观'],
+      events:[{kind:'event',title:'开会',date:'2026-12-06',source:'12月12日 15:00开会，提前15分钟提醒'},
+        {kind:'event',title:'参观',date:'2026-12-13',dateStatus:'ambiguous',source:'12月13日或14日 09:00参观'}],
+    });
+    const { entries, excerpts } = previewVisionEvents(response,'',1,'2026-12-06');
+    expect(excerpts).toContain('提前15分钟提醒');
+    expect(entries[0]).toMatchObject({date:'2026-12-12',hour:15,remindMinutes:15});
+    expect(confirmChatEntry(entries[0])).toMatchObject({remindMinutes:15});
+    expect(entries[1]).toMatchObject({ambiguousDate:true,date:undefined});
+    expect(() => previewVisionEvents('{"events":[]}', '', 1, '2026-12-06')).toThrow();
+  });
+
+  it('groups small documents into one request while preserving independent source evidence', () => {
+    const first = '12月12日15:00审阅，提前10分钟提醒';
+    const second = '12月13日09:00评审，不用提前20分钟提醒';
+    const batches = scheduleBatches([{name:'甲.txt',text:first},{name:'乙.txt',text:second}]);
+    expect(batches).toHaveLength(1);
+    const output = JSON.stringify({events:[{title:'审阅',kind:'event',source:first},{title:'评审',kind:'event',source:second}]});
+    const entries = previewChatEvents(output,batches[0].text,'2026-12-06');
+    expect(entries[0]).toMatchObject({ date:'2026-12-12', remindMinutes:10, sourceText:`甲.txt\n${first}` });
+    expect(entries[1].remindMinutes).toBeUndefined();
+    expect(entries[1]).toMatchObject({ date:'2026-12-13', sourceText:`乙.txt\n${second}` });
+  });
+
+  it('keeps a clearly marked next-day end time in the confirmed calendar entry', () => {
+    const source = '12月12日22:00至次日01:30值班';
+    const [row] = previewChatEvents(JSON.stringify({events:[{kind:'event',title:'值班',source}]}),source,'2026-12-06');
+    expect(confirmChatEntry(row)).toMatchObject({ date:'2026-12-12', startTime:'22:00', endTime:'01:30' });
+  });
   const election = '第二届晋江商会换届选举\n日期：11月17日\n地点：华北陶瓷城\n⏰时间：15:15—17:30\n🍽晚宴：18:00，地点：日日鲜酒楼\n欢迎大家拨冗出席！如需参加晚宴，请下方接龙报名。';
   const electionEvent = { kind: 'event', title: '第二届晋江商会换届选举', time: '15:15', end: '17:30', location: '华北陶瓷城' };
 

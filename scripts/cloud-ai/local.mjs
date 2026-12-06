@@ -31,7 +31,7 @@ async function deepSeekBalance() {
   } catch { return {}; }
 }
 
-async function localAiStore(directory) {
+async function localAiStore(directory, selection) {
   const configPath = join(directory,'models.json');
   const statsPath = join(directory,'usage.json');
   const configuration = await readJson(configPath,{});
@@ -43,7 +43,8 @@ async function localAiStore(directory) {
   if (!Array.isArray(models) || !Array.isArray(packs) || !Number.isFinite(paidBudget) || paidBudget < 0) {
     throw Error('Invalid local AI configuration');
   }
-  const balance = models.some(model => model.enabled && model.provider === 'deepseek') ? await deepSeekBalance() : {};
+  const balance = selection !== 'recommended' && models.some(model => model.enabled && model.provider === 'deepseek' &&
+    (!selection || selection === model.id)) ? await deepSeekBalance() : {};
   const supported = models.filter(model => ['zhipu','deepseek'].includes(model.provider) &&
     typeof model.id === 'string' && modelIdPattern.test(model.id) && model.id !== 'recommended' && model.id !== 'local' &&
     typeof model.label === 'string' && model.label.length <= 80 && typeof model.upstream === 'string' &&
@@ -106,7 +107,7 @@ let raw = '';
 for await (const chunk of process.stdin.setEncoding('utf8')) raw += chunk;
 try {
   const request = JSON.parse(raw);
-  const store = await localAiStore(process.env.FOCUS_MATRIX_AI_DIRECTORY);
+  const store = await localAiStore(process.env.FOCUS_MATRIX_AI_DIRECTORY, request.selection);
   const routes = createAiRoutes(store,request.instructions);
   const response = request.action === 'models' ? await routes.models() : await routes.extract(request);
   process.stdout.write(JSON.stringify(response));

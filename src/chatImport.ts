@@ -21,12 +21,17 @@ export interface ChatEntry {
   startTime?: string;
   endTime?: string;
   deadline?: boolean;
+  remindMinutes?: number;
+  repeat?: 'daily' | 'weekly';
   description?: string;
   sourceText?: string;
 }
 
 export interface ChatPreview {
   allDay?: boolean;
+  ambiguousDate?: boolean;
+  remindMinutes?: number;
+  repeat?: 'daily' | 'weekly';
   date?: string;
   timeMode?: ChatLayout;
   period?: MemoPeriod;
@@ -52,26 +57,28 @@ export function hasDeadlineMarker(text: string): boolean {
 }
 
 export function confirmChatEntry(preview: ChatPreview): ChatEntry | undefined {
-  const { date, period, hour, minute, endTime, deadline, text, timeMode, sourceText } = preview;
+  const { date, period, hour, minute, endTime, deadline, text, timeMode, sourceText, remindMinutes, repeat } = preview;
   const value = text.trim();
   if (!date || !isDateKey(date) || !value) return;
   const start = hour !== undefined && minute !== undefined && Number.isInteger(hour) && Number.isInteger(minute) &&
     hour >= 0 && hour < 24 && minute >= 0 && minute < 60 ? chatTimeLabel(hour, minute) : undefined;
-  const end = start && !deadline && endTime && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(endTime) && endTime > start
+  const end = start && !deadline && endTime && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(endTime) && endTime !== start
     ? endTime : undefined;
   const metadata = { description: value, ...(start && { startTime: start }), ...(end && { endTime: end }),
+    ...(start && remindMinutes !== undefined && Number.isInteger(remindMinutes) && remindMinutes >= 0 && remindMinutes <= 1440 && { remindMinutes }),
+    ...(repeat && { repeat }),
     ...(deadline && start && { deadline }), ...(sourceText && { sourceText }) };
   if (timeMode === 'periods' || (!timeMode && (hour === undefined || minute === undefined))) {
     const description = deadline && !start && !hasDeadlineMarker(value) ? value + '（截止）' : value;
     return period ? { date, period, text: description, ...metadata, description } : undefined;
   }
   if (hour === undefined || !start || (endTime && !deadline && !end)) return;
-  const time = deadline ? start + ' 前' : end ? start + '–' + end : start;
+  const time = deadline ? start + ' 前' : end ? start + '–' + (end < start ? '次日 ' : '') + end : start;
   const description = value.startsWith(time + ' ') ? value.slice(time.length + 1).trim() : value;
   return description ? { date, period: chatPeriodForHour(hour), hour, text: time + ' ' + description, ...metadata, description } : undefined;
 }
 
-export function chatEntryFingerprint(entry: ChatEntry): string {
+export function chatEntryFingerprint(entry: Pick<ChatEntry, 'date' | 'period' | 'startTime' | 'endTime' | 'deadline' | 'description' | 'text'>): string {
   const title = (entry.description ?? entry.text).normalize('NFKC').toLowerCase()
     .replace(/\s+/g, '').replace(/[。.!！]+$/, '');
   return JSON.stringify([entry.date, entry.startTime ?? entry.period, entry.endTime ?? '', Boolean(entry.deadline), title]);

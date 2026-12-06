@@ -25,6 +25,13 @@ test('rejects expired, insufficient, unsupported, paused and temporarily unavail
   assert.deepEqual(rankModels([{...glm,enabled:false},{...deepseek,tasks:['document']}],[gift],args),[]);
 });
 
+test('prefers the validated vision model for screenshots in the same eligible resource tier', () => {
+  const task = { task:'ocr', inputTokens:1000, now:stamp, available, vision:true };
+  const catalog = [{ ...glm, tasks:['ocr'], latency_ms:200 }, { ...flashx, tasks:['ocr'] }];
+  assert.equal(rankModels(catalog,[gift],task)[0].id,flashx.id);
+  assert.equal(rankModels([{...catalog[0],quality:{vision:2}},catalog[1]],[gift],task)[0].id,glm.id);
+});
+
 test('uses the minimum supported reasoning and requests structured output', () => {
   const prompt = { reference:'2026-12-05', calendar:[], source:'12 月 8 日开会' };
   const zhipuBody = completionRequest(glm,prompt,'提取日程 JSON');
@@ -35,6 +42,32 @@ test('uses the minimum supported reasoning and requests structured output', () =
   assert.equal(deepseekBody.reasoning_effort,undefined);
   assert.deepEqual(deepseekBody.response_format,{type:'json_object'});
   assert.deepEqual(JSON.parse(deepseekBody.messages[1].content),prompt);
+});
+
+test('one vision request carries the image separately and accounts for actual usage', async () => {
+  const images = ['data:image/png;base64,iVBORw0KGgo='];
+  const input = { reference:'2026-12-05', calendar:[], source:'', images };
+  const attempts = [];
+  const routes = createAiRoutes({
+    catalog:async () => ({catalog:[{...glm,tasks:['ocr']}],packs:[{...gift,expires_at:Date.now()+240000}]}),
+    reserve:async model => model,
+    complete:async () => {},
+  }, '提取日程 JSON', {ZHIPUAI_API_KEY:'synthetic'}, async (_, request) => {
+    attempts.push(JSON.parse(request.body));
+    return Response.json({usage:{prompt_tokens:90,completion_tokens:35,total_tokens:125},
+      choices:[{finish_reason:'stop',message:{content:'{"events":[],"imageSources":["庆祝横幅"]}'}}]});
+  });
+  const reply = await routes.extract({selection:'recommended',task:'ocr',input});
+  assert.equal(reply.status,200);
+  assert.equal(attempts.length,1);
+  assert.deepEqual(attempts[0].messages[1].content.map(part=>part.type),['text','image_url']);
+  assert.deepEqual(JSON.parse(attempts[0].messages[1].content[0].text),{reference:input.reference,calendar:[],source:''});
+  assert.equal(attempts[0].messages[1].content[1].image_url.url,images[0]);
+  assert.equal(reply.body.usage.total_tokens,125);
+  assert.equal(reply.body.attempts,1);
+  const rejected = await routes.extract({selection:'recommended',task:'ocr',input:{...input,images:['https://example.org/private.png']}});
+  assert.equal(rejected.status,400);
+  assert.equal(attempts.length,1);
 });
 
 test('an explicitly selected GLM model with dots in its official ID is sent to Zhipu', async () => {

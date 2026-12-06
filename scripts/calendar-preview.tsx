@@ -67,8 +67,8 @@ mockIPC(async (command, payload) => {
   if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
   if (command === 'get_cloud_chat_models') return {
     models: sessionStorage.getItem('chat-check-cloud-model') === '1' ? [
-      { id:'glm-5.3-flash', label:'GLM-5.3-Flash', provider:'zhipu', available:true },
-      { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', provider:'deepseek', available:true },
+      { id:'glm-5.3-flash', label:'GLM-5.3-Flash', provider:'zhipu', available:true, vision:true },
+      { id:'deepseek-flash', label:'DeepSeek V4.1 Flash', provider:'deepseek', available:true, vision:true },
     ] : [],
   };
   if (command === 'deepseek_voice_available') return sessionStorage.getItem('chat-check-deepseek-voice') === '1';
@@ -93,6 +93,9 @@ mockIPC(async (command, payload) => {
       return JSON.stringify({ events: JSON.parse(documentEvents).filter((event: { source: string }) => source.includes(event.source)) });
     }
     const fixture = sessionStorage.getItem('chat-check-model-output');
+    if (sessionStorage.getItem('chat-check-vision-failure') && typeof payload?.input === 'string' && JSON.parse(payload.input).images) {
+      throw Error('Vision fixture unavailable');
+    }
     if (!fixture) throw Error('Missing chat extraction fixture');
     return payload?.model ? JSON.stringify({ output:fixture, modelLabel:'GLM-5.3-Flash' }) : fixture;
   }

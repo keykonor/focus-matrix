@@ -486,6 +486,7 @@ try {
   await wait("document.querySelector('#chat-source').value.includes('云端联调会议')");
   await wait("document.querySelector('.chat-import-preview').textContent.includes('云端联调会议') || document.querySelector('.chat-import-preview input[aria-label=事项内容]')?.value.includes('云端联调会议')");
   assert.match(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source"), /原有的文字草稿.*云端联调会议/s);
+  assert.equal(await evaluate("window.interactionCheck.chatInputs.at(-1).sourceKind"), 'voice');
   assert.deepEqual(await saved(), beforeCloudImport, 'voice import waits for explicit confirmation');
   await click('.chat-voice-action');
   await wait("document.querySelector('.chat-voice-cancel')");
@@ -522,6 +523,39 @@ try {
   await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output'); sessionStorage.removeItem('chat-check-deepseek-voice')");
   check('DeepSeek uses a valid WAV from the synthetic microphone and automatically fills the preview');
   check('Configured cloud extraction routes to GLM, preserves confirmation, and can switch to the local model');
+  await regression('a screenshot uses one vision call and falls back to local OCR only on failure', async () => {
+    await click('.chat-back');
+    await evaluate("sessionStorage.setItem('chat-check-cloud-model', '1')");
+    await click('.import-button');
+    await wait("document.querySelector('.chat-model-select').value === 'recommended'");
+    const visualResult = { events:[{kind:'deadline',title:'初稿',source:'初稿 ddl 11月16日晚十二点'}],
+      imageSources:['初稿 ddl 11月16日晚十二点'] };
+    await evaluate(`(async () => {
+      sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify(visualResult))});
+      const canvas = document.createElement('canvas'); canvas.width=294; canvas.height=51;
+      const ctx=canvas.getContext('2d'); ctx.fillStyle='#2e2e2e'; ctx.fillRect(0,0,294,51);
+      ctx.fillStyle='#eee'; ctx.font='21px Microsoft YaHei'; ctx.fillText('初稿ddl 11月16日晚十二点',16,39);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+      const file=new File([blob],'schedule.png',{type:'image/png'});
+      const transfer=new DataTransfer(); transfer.items.add(file);
+      document.querySelector('#chat-source').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
+    })()`);
+    const before = await saved();
+    const start = await evaluate('window.interactionCheck.chatInputs.length');
+    await wait("!document.querySelector('.chat-import-zone .chat-primary')?.disabled");
+    await click('.chat-import-zone .chat-primary');
+    await wait("document.querySelector('.chat-clock-input')?.value === '00:00'");
+    assert.equal(await evaluate('window.interactionCheck.chatInputs.length'), start+1);
+    assert.equal(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).images.length"),1);
+    assert.equal(await evaluate("document.querySelector('.chat-preview-fields input[type=date]').value"),'2026-11-17');
+    await evaluate("sessionStorage.setItem('chat-check-vision-failure','1'); sessionStorage.setItem('chat-check-model-output','{\"events\":[]}')");
+    await click('.chat-import-zone .chat-primary');
+    await wait("document.querySelector('.chat-clock-input')?.value === '00:00' && document.querySelector('.chat-status').textContent.includes('本地千问')");
+    assert.equal(await evaluate('window.interactionCheck.chatInputs.length'), start+3);
+    assert.equal(await evaluate("window.interactionCheck.chatInputs.at(-1).model === undefined && !JSON.parse(window.interactionCheck.chatInputs.at(-1).input).images"),true);
+    assert.deepEqual(await saved(),before);
+    await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-vision-failure'); sessionStorage.removeItem('chat-check-model-output')");
+  });
   await regression('DOCX, PDF, TXT and long pasted text produce calendar entries with dates, hours and venues', async () => {
     await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
     await click('.chat-back');

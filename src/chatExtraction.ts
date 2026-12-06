@@ -14,21 +14,36 @@ export function normalizeScreenshotText(source: string): string {
     .trim()).join('\n');
 }
 
-export function buildChatExtractionInput(text: string, reference: string): string {
+export function buildChatExtractionInput(text: string, reference: string, images?: string[]): string {
   if (!isDateKey(reference)) throw Error('参考日期无效，请返回日历重新选择。');
-  if (!text.trim()) throw Error('没有读到聊天文字。');
+  if (!text.trim() && !images?.length) throw Error('没有读到聊天文字。');
   if (text.length > 12_000) throw Error('每次最多提取 12,000 字，请分批导入。');
   const base = dateFromKey(reference);
   const monday = base.getDate() - (base.getDay() + 6) % 7;
-  const weeks = ['上周', '本周', '下周', '下下周'].map((label, week) => {
+  const weeks = /周[一二三四五六日天]|星期[一二三四五六日天]|周末/.test(text) ? ['上周', '本周', '下周', '下下周'].map((label, week) => {
     const days = Array.from({ length: 7 }, (_, day) => {
       const date = new Date(base.getFullYear(), base.getMonth(), monday + 7 * (week - 1) + day, 12);
       return localDateKey(date) + '（周' + weekdays[date.getDay()] + '）';
     });
     return label + ' ' + days.join('、');
-  });
+  }) : [];
   const source = text.normalize('NFKC').trim().replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu, '');
-  return JSON.stringify({ reference, calendar: weeks, source });
+  return JSON.stringify({ reference, calendar: weeks, source, ...(images?.length ? { images } : {}) });
+}
+
+export function screenshotSources(text: string, screenshots: string[]) {
+  return [text.trim(), ...screenshots.map((value, index) => value.trim() ? `【截图 ${index + 1}】\n${value}` : '')]
+    .filter(Boolean).join('\n\n');
+}
+
+export function previewVisionEvents(output: string, source: string, imageCount: number, reference: string) {
+  const { imageSources } = JSON.parse(output) as { imageSources?: unknown };
+  if (!Array.isArray(imageSources) || imageSources.length !== imageCount ||
+    imageSources.some(text => typeof text !== 'string' || text.length > 12000) || !imageSources.some(text => text.trim())) {
+    throw Error('云端没有返回可核对的截图内容。');
+  }
+  return { excerpts: screenshotSources('', imageSources),
+    entries: previewChatEvents(output, screenshotSources(source, imageSources.map(normalizeScreenshotText)), reference) };
 }
 
 function field(value: unknown, limit: number): string {
@@ -164,16 +179,27 @@ function sourceClauses(source: string, reference?: string) {
   let base = reference;
   let section = 0;
   let screenshot = false;
+  let document: string | undefined;
   let heading: ScreenshotAgenda | undefined;
   const clauses = source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
     if (/^【截图 \d+】$/.test(line.trim())) {
       base = reference;
       screenshot = true;
+      document = undefined;
       heading = undefined;
       section++;
       return [];
     }
     const trimmed = line.trim();
+    const file = trimmed.match(/^【文档 ([^】]+)】$/);
+    if (file) {
+      document = file[1];
+      base = reference;
+      screenshot = false;
+      heading = undefined;
+      section++;
+      return [];
+    }
     const forwarded = trimmed.match(forwardedDateHeader);
     if (forwarded) {
       const key = forwarded[1] ?? forwarded[2];
@@ -195,11 +221,11 @@ function sourceClauses(source: string, reference?: string) {
         ? { date:key, heading:trimmed }
         : undefined;
       if (section && header[0] === trimmed && !trimmed.includes(':') && base === key) {
-        return [{ text: trimmed, base, section, times: new Set<string>(), heading: undefined }];
+        return [{ text: trimmed, base, section, document, times: new Set<string>(), heading: undefined }];
       }
     }
     return trimmed.slice(header?.[0].length ?? 0).split(/[。！？；!?;]|[,，](?=\s*(?:明[天早晚]|今[天早晚]|后天|周[一二三四五六日天]|下周|\d{1,2}月))/)
-      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, times: sourceClockTimes(text), heading }));
+      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, document, times: sourceClockTimes(text), heading }));
   });
   const timedRows = new Map<ScreenshotAgenda, number>();
   for (const row of clauses) {
@@ -223,6 +249,19 @@ function uniqueValue<T>(values: (T | undefined)[]): T | undefined {
   return found.size === 1 ? [...found][0] : undefined;
 }
 
+function explicitReminder(source: string) {
+  if (/(?:不用|不要|不必|无需|不需要|取消)[^。；;，,]{0,20}(?:提醒|通知)/.test(source)) return;
+  const evidence = compact(source);
+  const duration = evidence.match(/(?:提前|(?:开始|活动|截止)前)(半小时|[\d一二两三四五六七八九十百]+(?:分钟|小时|天))(?:提醒|通知)/)
+    ?? evidence.match(/(半小时|[\d一二两三四五六七八九十百]+(?:分钟|小时|天))前(?:提醒|通知)/);
+  if (!duration) return /(?:开始|到点|到时|到期|准时)(?:时)?提醒/.test(evidence) ? 0 : undefined;
+  if (duration[1] === '半小时') return 30;
+  const [, amount, unit] = duration[1].match(/^(.+?)(分钟|小时|天)$/) ?? [];
+  if (!amount) return;
+  const minutes = (/^\d+$/.test(amount) ? Number(amount) : spokenNumber(amount)) * (unit === '天' ? 1440 : unit === '小时' ? 60 : 1);
+  return Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440 ? minutes : undefined;
+}
+
 function structuredNoticeDate(source: string, title: string, time: string) {
   const lines = source.normalize('NFKC').split(/\r?\n/).map(line => line.trim());
   const dateIndex = uniqueValue(lines.flatMap((line, index) => chatDateHeader.test(line) ? [index] : []));
@@ -242,11 +281,11 @@ function structuredNoticeDate(source: string, title: string, time: string) {
 }
 
 function writtenClockRange(text: string) {
-  const range = text.match(/(?<!\d)(\d{1,2}:[0-5]\d)\s*(?:[-–—~～到至])\s*(\d{1,2}:[0-5]\d)(?!\d)/);
+  const range = text.match(/(?<!\d)(\d{1,2}:[0-5]\d)\s*(?:[-–—~～到至])\s*(?:(次日|翌日|第二天)\s*)?(\d{1,2}:[0-5]\d)(?!\d)/);
   if (!range) return;
   const start = clock(range[1].padStart(5, '0'));
-  const end = clock(range[2].padStart(5, '0'));
-  if (start && end && start < end) return { start, end };
+  const end = clock(range[3].padStart(5, '0'));
+  if (start && end && (range[2] ? end < start : start < end)) return { start, end, overnight:Boolean(range[2]) };
 }
 
 // Read explicitly labeled agenda lines as siblings. A notice date applies
@@ -361,8 +400,10 @@ export function previewChatEvents(output: string, source: string, reference?: st
   const events = result.events.slice(0, 24).filter((value): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && taskDescription(value.title, 150) &&
       (value.kind === 'event' || value.kind === 'deadline')));
-  if (!events.length) return clauses.map(({ text, base }) => labeledDeadline(text, base))
-    .filter((entry): entry is ChatPreview => entry !== undefined).slice(0, 24);
+  if (!events.length) return clauses.flatMap(({ text, base, document }): ChatPreview[] => {
+    const item = labeledDeadline(text, base);
+    return item ? [{ ...item, sourceText: [document, item.sourceText].filter(Boolean).join('\n') }] : [];
+  }).slice(0, 24);
   const durationDeadline = events.length === 1 && events[0].kind === 'deadline' ? exactDurationDeadline(source) : undefined;
   const activity = events.find(event => event.kind === 'event');
   const formDeadline = events.find(event => event.kind === 'deadline' && /填表|表格|提交|报送/.test(field(event.title, 150)));
@@ -414,19 +455,21 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const labeled = deadline ? labeledDeadline(evidence, base) : undefined;
     const evidenceTimes = sourceClockTimes(evidence);
     const allDay = !deadline && agendaAllDay.test(evidence);
-    const rowTime = agendaRow && !deadline ? range?.start ?? uniqueValue([...evidenceTimes]) : undefined;
+    const rowTime = !deadline && (agendaRow || range?.overnight) ? range?.start ?? uniqueValue([...evidenceTimes]) : undefined;
     const time = allDay ? undefined : durationDeadline?.time ?? rowTime ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
       (proposedTime ? (evidenceTimes.has(proposedTime) || nearbyTimes.has(proposedTime) ? proposedTime : undefined)
         : range?.start ?? uniqueValue([...evidenceTimes]) ?? uniqueValue([...nearbyTimes]));
     const explicitDate = labeled ? labeled.date : dateEvidence(evidence, base);
-    const mentionsDate = /\d{1,2}\s*[月日号]|明天|后天|今天|明早|明晚|今早|今晚|次日|翌日|(?:周|星期)[一二三四五六日天]/.test(evidence);
+    const dateText = range?.overnight ? evidence.replace(/(?:次日|翌日|第二天)\s*(?=\d{1,2}:)/, '') : evidence;
+    const mentionsDate = /\d{1,2}\s*[月日号]|明天|后天|今天|明早|明晚|今早|今晚|次日|翌日|(?:周|星期)[一二三四五六日天]/.test(dateText);
     const inheritedAgenda = !mentionsDate ? agendaRow?.agenda : undefined;
-    const date = durationDeadline?.date ?? (labeled ? labeled.date : explicitDate ?? inheritedAgenda?.date ?? nearbyDate);
+    const ambiguousDate = event.dateStatus === 'ambiguous' || (!explicitDate && /(?:或|还没定|待定|不确定)/.test(evidence) && mentionsDate);
+    const date = ambiguousDate ? undefined : durationDeadline?.date ?? (labeled ? labeled.date : explicitDate ?? inheritedAgenda?.date ?? nearbyDate);
     const notice = !date && !deadline && time && events.length === 1 && nearbyDates.size === 0
       ? structuredNoticeDate(source, title, time) : undefined;
     const rangeEnd = range?.start === time ? range?.end : undefined;
-    const proposedEnd = (agendaRow ? rangeEnd : undefined) ?? clock(event.end) ?? rangeEnd;
-    const endTime = time && !deadline && proposedEnd && proposedEnd > time &&
+    const proposedEnd = (agendaRow || range?.overnight ? rangeEnd : undefined) ?? clock(event.end) ?? rangeEnd;
+    const endTime = time && !deadline && proposedEnd && (proposedEnd > time || (range?.overnight && proposedEnd === rangeEnd)) &&
       (evidenceTimes.has(proposedEnd) || nearbyTimes.has(proposedEnd)) ? proposedEnd : undefined;
     const hour = time === undefined ? undefined : Number(time.slice(0, 2));
     const mealPeriod = agendaRow && agendaBreakfast.test(evidence) ? 'morning' : undefined;
@@ -438,9 +481,14 @@ export function previewChatEvents(output: string, source: string, reference?: st
       address && locationEvidence.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
     const agendaEvidence = inheritedAgenda && !explicitDate && evidence ? [inheritedAgenda.heading, evidence].join('\n') : undefined;
-    previews.push({ date: date ?? notice?.date, period, hour, ...(allDay ? { allDay:true } : {}),
+    const document = (agendaRow ?? uniqueValue(quotedClauses) ?? bound)?.document;
+    const eventEvidence = notice?.evidence ?? agendaEvidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence);
+    const remindMinutes = explicitReminder(evidence) ?? (bound?.text ? explicitReminder(bound.text) : undefined);
+    const repeat = !deadline && /(?:每天|每日)/.test(evidence) ? 'daily' : !deadline && /(?:每周|每星期)/.test(evidence) ? 'weekly' : undefined;
+    previews.push({ date: ambiguousDate ? undefined : date ?? notice?.date, period, hour, ...(allDay ? { allDay:true } : {}),
+      ...(ambiguousDate ? { ambiguousDate:true } : {}), ...(remindMinutes !== undefined ? { remindMinutes } : {}), ...(repeat ? { repeat } : {}),
       minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text,
-      sourceText: (notice?.evidence ?? agendaEvidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence)) || undefined });
+      sourceText: [document, eventEvidence].filter(Boolean).join('\n') || undefined });
   }
   const recovered = clauses.flatMap((row): ChatPreview[] => {
     if (!row.agenda || representedRows.has(row) || row.times.size) return [];

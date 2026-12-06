@@ -4,14 +4,14 @@ import { expandScheduleLinks } from '../scheduleLinks';
 import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
-import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents } from '../chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewVisionEvents, screenshotSources } from '../chatExtraction';
 import { EMPTY_AGENDA, type AgendaData } from '../agenda';
 import { findImportConflicts, type ImportConflictRow } from '../importConflicts';
 import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
 import type { DailyMemoSchedules } from '../memoSchedule';
-import { validateChatImages } from '../chatImportImages';
+import { encodeChatImages, validateChatImages } from '../chatImportImages';
 import { isScheduleDocument, readScheduleDocument, scheduleDocumentAccept, unpackScheduleDrop, validateScheduleDocuments } from '../scheduleDocuments';
-import { mergeSchedulePreviews, scheduleTextLimit, splitScheduleText } from '../scheduleText';
+import { mergeSchedulePreviews, scheduleBatches, scheduleTextLimit } from '../scheduleText';
 import './chatImport.css';
 import type { CaptureSeed } from './CapturePanel';
 
@@ -30,7 +30,7 @@ interface Props {
 type NativeDrop = { id?: string; text?: string };
 type PreviewRow = ChatPreview & { id: number; quadrant?: QuadrantType; includeAgenda?: boolean; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
-type CloudChatModel = { id: string; label: string; provider: string; available: boolean; reason?: string };
+type CloudChatModel = { id: string; label: string; provider: string; available: boolean; vision?: boolean; reason?: string };
 type VoiceProvider = 'deepseek' | 'windows';
 type VoiceRecording = {
   requestId: string;
@@ -181,7 +181,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
     if (mounted.current) setBusy(false);
   };
 
-  const extract = async (sourceText = text) => {
+  const extract = async (sourceText = text, transcribed = false) => {
     if (processing.current || downloadingModel) return;
     const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const request: Extraction = { requestId, controller: new AbortController(), native: false };
@@ -192,28 +192,30 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
     setSourceSnapshot('');
     setPreview([]);
     setLayoutChoices({});
-    const cloud = model !== 'local';
-    const progress = cloud ? '正在用云端模型提取关键事项…' : '正在用本地千问提取关键事项…';
-    setMessage(documents.length ? '正在本机读取文档…' : images.length ? '正在本机识别截图…' : progress);
+    let cloud = model !== 'local' && navigator.onLine !== false;
+    let usedLocalFallback = model !== 'local' && !cloud;
+    const signal = request.controller.signal;
+    const usedModels = new Set<string>();
+    const infer = async (text: string, sourceKind: string, useCloud: boolean, imageData?: string[]) => {
+      signal.throwIfAborted();
+      const input = buildChatExtractionInput(text, reference, imageData);
+      request.native = true;
+      try {
+        const response = await invoke<string>('extract_chat_events', {
+          input, requestId, sourceKind, ...(useCloud ? { model } : {}),
+        });
+        signal.throwIfAborted();
+        if (!useCloud) return { output:response, modelLabel:undefined };
+        return JSON.parse(response) as { output:string; modelLabel:string };
+      } finally { request.native = false; }
+    };
     try {
-      const signal = request.controller.signal;
-      let source = await expandScheduleLinks(sourceText, signal);
+      const source = navigator.onLine === false ? sourceText : await expandScheduleLinks(sourceText, signal);
       if (!current()) return;
       let rawSource = source;
       const queued = imageQueue.current;
-      if (queued.length) {
-        const { readChatScreenshots } = await import('../chatOcr');
-        const recognized = await readChatScreenshots(queued, (index, total) => {
-          if (current()) setMessage('正在识别截图 ' + index + '/' + total + '…');
-        }, signal);
-        if (!current()) return;
-        const withScreenshots = (texts: string[]) => [source.trim(), ...texts.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
-          .filter(Boolean).join('\n\n');
-        rawSource = withScreenshots(recognized);
-        source = withScreenshots(recognized.map(normalizeScreenshotText));
-      }
-      const sources: { name?: string; text: string; original?: string }[] = source.trim() ? [{ text: source, original:rawSource }] : [];
-      let characters = rawSource.length;
+      const sources: { name?: string; text: string }[] = [{ text:source }];
+      let characters = source.length;
       for (const file of documents) {
         setMessage('正在读取 ' + file.name + '…');
         try {
@@ -227,51 +229,83 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
         if (characters > scheduleTextLimit) break;
       }
       if (characters > scheduleTextLimit) throw Error('本批正文超过 48,000 字，请分批导入。');
-      setSourceSnapshot(sources.map(source => source.name ? '【文档 ' + source.name + '】\n' + source.text : source.original ?? source.text).join('\n\n'));
-      const chunks = sources.flatMap(source => splitScheduleText(source.text).map(text => ({ text, name: source.name })));
+      const updateSnapshot = () => setSourceSnapshot([rawSource, ...sources.slice(1).map(file => `【文档 ${file.name}】\n${file.text}`)]
+        .filter(Boolean).join('\n\n'));
+      updateSnapshot();
+      let chunks = scheduleBatches(sources);
       const collected: ChatPreview[] = [];
-      const usedModels = new Set<string>();
+      let visionDone = false;
+      const vision = cloud && queued.length > 0 && cloudModels.some(row => row.available && row.vision &&
+        (model === 'recommended' ? row.provider === 'zhipu' : row.id === model));
+      if (vision) {
+        setMessage('正在用云端模型识别截图并提取事项…');
+        try {
+          const imageData = await encodeChatImages(queued, signal);
+          const result = await infer(chunks[0]?.text ?? '', 'ocr', true, imageData);
+          if (!current()) return;
+          const { entries, excerpts } = previewVisionEvents(result.output, chunks[0]?.text ?? '', queued.length, reference);
+          collected.push(...entries);
+          rawSource = [source.trim(), excerpts].filter(Boolean).join('\n\n');
+          updateSnapshot();
+          chunks = chunks.slice(1);
+          if (result.modelLabel) usedModels.add(result.modelLabel);
+          visionDone = true;
+        } catch {
+          if (!current()) return;
+          cloud = false;
+          usedLocalFallback = true;
+        }
+      }
+      if (queued.length && !visionDone) {
+        setMessage('正在本机识别截图…');
+        const { readChatScreenshots } = await import('../chatOcr');
+        const recognized = await readChatScreenshots(queued, (index, total) => {
+          if (current()) setMessage('正在识别截图 ' + index + '/' + total + '…');
+        }, signal);
+        if (!current()) return;
+        rawSource = screenshotSources(source, recognized);
+        if (characters + rawSource.length - source.length > scheduleTextLimit) throw Error('本批正文超过 48,000 字，请分批导入。');
+        sources[0].text = screenshotSources(source, recognized.map(normalizeScreenshotText));
+        chunks = scheduleBatches(sources);
+        updateSnapshot();
+      }
       let failed = 0;
       let lastError: unknown;
       for (const [index, chunk] of chunks.entries()) {
-        setMessage(chunks.length > 1 ? `正在提取第 ${index + 1}/${chunks.length} 段…` : progress);
-        let matches: ChatPreview[];
+        setMessage(chunks.length > 1 ? `正在提取第 ${index + 1}/${chunks.length} 段…` :
+          cloud ? '正在用云端模型提取关键事项…' : '正在用本地千问提取关键事项…');
+        const kind = chunk.text.includes('【截图 ') ? 'ocr' : chunk.document ? 'document' : transcribed ? 'voice' : 'text';
         try {
-          const input = buildChatExtractionInput(chunk.text, reference);
-          request.native = true;
-          const output = await invoke<string>('extract_chat_events', {
-            input, requestId,
-            ...(cloud ? { model, sourceKind: chunk.name ? 'document' : queued.length ? 'ocr' : 'text' } : {}),
-          });
-          if (!current()) return;
-          if (cloud) {
-            const result = JSON.parse(output) as { output: string; modelLabel: string };
-            matches = previewChatEvents(result.output, chunk.text, reference);
-            usedModels.add(result.modelLabel);
-          } else {
-            matches = previewChatEvents(output, chunk.text, reference);
+          let result;
+          try { result = await infer(chunk.text, kind, cloud); }
+          catch (cause) {
+            if (!current() || !cloud) throw cause;
+            cloud = false;
+            usedLocalFallback = true;
+            setMessage('云端模型暂不可用，正在用本地千问提取…');
+            result = await infer(chunk.text, kind, false);
           }
+          if (!current()) return;
+          collected.push(...previewChatEvents(result.output, chunk.text, reference));
+          if (result.modelLabel) usedModels.add(result.modelLabel);
         } catch (cause) {
           if (!current()) return;
           failed++;
           lastError = cause;
-          matches = previewChatEvents('{"events":[]}', chunk.text, reference);
-        } finally {
-          request.native = false;
+          collected.push(...previewChatEvents('{"events":[]}', chunk.text, reference));
         }
-        collected.push(...matches.map(entry => chunk.name ?
-          { ...entry, sourceText: [chunk.name, entry.sourceText].filter(Boolean).join('\n') } : entry));
       }
       const entries = mergeSchedulePreviews(collected);
       if (!entries.length && failed) throw lastError;
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
         quadrant: seed?.source && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
-        date: entry.date ?? reference, period: entry.period ?? (entry.allDay ? undefined : 'afternoon'),
+        date: entry.ambiguousDate ? undefined : entry.date ?? reference, period: entry.period ?? (entry.allDay ? undefined : 'afternoon'),
         suggestedDate: !entry.date, suggestedPeriod: !entry.period && !entry.allDay,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
       setMessage(entries.length ? `已提取 ${entries.length} 条事项，等待确认。` +
         (usedModels.size ? ` 使用 ${[...usedModels].join('、')}。` : '') +
+        (usedLocalFallback && !failed ? ' 已转用本地千问。' : '') +
         (failed ? ` 模型暂不可用（${failed} 段），这些段落仅保留可直接识别的结果，请核对原文。` : '') :
         '没有找到可安排的事项。请核对「本批提取原文」。');
     } catch (cause) {
@@ -334,14 +368,14 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
     }
     setText(next);
     if (suspendedRef.current) setMessage('语音已转写，返回后可提取事项。');
-    else void extract(next);
+    else void extract(next, true);
   };
 
   const startVoice = async () => {
     if (processing.current || downloadingModel || !reference || suspended) return;
     const current: VoiceRecording = {
       requestId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
-      provider: voiceProvider,
+      provider: navigator.onLine === false ? 'windows' : voiceProvider,
       controller: new AbortController(),
     };
     recording.current = current;
@@ -493,7 +527,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
   const notes = preview.flatMap((entry, index) => {
     const notices = [
       duplicate.has(entry.id) && '重复事项，导入时跳过',
-      entry.suggestedDate && '暂用参考日期',
+      entry.suggestedDate && (entry.ambiguousDate ? '日期待确认' : '日期待确认，暂用参考日期'),
       entry.suggestedPeriod && entry.timeMode === 'periods' && '暂放下午',
       seed?.source && entry.date && entry.date < today && '日期已过，请核对',
     ].filter(Boolean);
@@ -581,7 +615,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
           const timeMode = entry.timeMode;
           const clock = entry.clockInput ?? (entry.hour === undefined ? '' : chatTimeLabel(entry.hour, entry.minute ?? 0));
           const time = timeMode === 'periods' ? (entry.period && periodLabels[entry.period])
-            : entry.hour !== undefined && (entry.endTime && !entry.deadline ? `${clock}–${entry.endTime}` : clock);
+            : entry.hour !== undefined && (entry.endTime && !entry.deadline ? `${clock}–${entry.endTime < clock ? '次日 ' : ''}${entry.endTime}` : clock);
           const destination = entry.quadrant ? `四宫格 ${quadrantNames[entry.quadrant]}${entry.includeAgenda ? '与日程' : ''}` : '日程';
           const conflict = conflicts.get(entry.id);
           return <li key={entry.id}>
@@ -591,7 +625,9 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
             <input type="text" aria-label={'第 ' + (index + 1) + ' 条内容'} value={entry.text} maxLength={12000}
               onChange={event => patch(entry.id, { text: event.target.value })} />
           </div>
-          <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || (entry.allDay ? '全天，待选时段' : '待补时段')} · {destination}</p>
+          <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || (entry.allDay ? '全天，待选时段' : '待补时段')} · {destination}
+            {entry.repeat && ` · ${entry.repeat === 'daily' ? '每天' : '每周'}重复`}{entry.hour !== undefined && entry.remindMinutes !== undefined &&
+              ` · ${entry.remindMinutes ? `提前 ${entry.remindMinutes} 分钟提醒` : '到点提醒'}`}</p>
           {conflict && <>
             <ConflictTable title="时间重叠" rows={conflict.overlaps} confirmed />
             <ConflictTable title="同一时段待核对" rows={conflict.needsReview} />
@@ -699,7 +735,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
           <option value="windows">Windows 本机听写</option>
         </select></label>
         <p>{voiceProvider === 'deepseek' ? '录音结束后上传到 DeepSeek 转写，按音频时长计费。' : 'Windows 听写在本机转写录音。'} 单次录音最多 120 秒。</p>
-        {model !== 'local' && <p>云端提取会将正文及语音转写文字发给所选模型。</p>}
+        {model !== 'local' && <p>云端提取会将正文、截图及语音转写文字发给所选模型。选择本机千问可在本机处理截图和文字。</p>}
         <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
         <p>Enter 提取，Shift+Enter 换行。标准版首次使用本机千问需安装并启动 Ollama，再下载模型。</p>
         {incomplete > 0 && <p>请补齐所选事项的日期和时间，或取消选择。</p>}
