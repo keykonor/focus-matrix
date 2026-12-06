@@ -8,6 +8,7 @@ import { MemoField } from './MemoField';
 import { DayPlanner, type PlanRequest } from './DayPlanner';
 import type { EventToQuadrant } from './BoardEventHandle';
 import { AgendaPanel } from './AgendaPanel';
+import type { MemoPromotionRequest } from '../captureCommit';
 
 const periodNames: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
@@ -30,16 +31,20 @@ interface Props {
   onAgendaChange?: (next: AgendaData) => void;
   onUpdateAgendaText?: (id: string, text: string) => void;
   onCreateAgendaTask?: (eventId: string) => void;
-  onPromoteMemo?: (date: string, period: MemoPeriod, text: string) => Promise<void>;
+  onPromoteMemo?: (request: MemoPromotionRequest) => Promise<void>;
+  onUndoMemoPromotion?: (id: string) => Promise<void>;
   importOpen?: boolean;
 }
 
 export function CalendarPanel({
   today, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
-  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, onPromoteMemo, importOpen,
+  agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, onPromoteMemo, onUndoMemoPromotion, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
   const [editEventId, setEditEventId] = useState<string>();
+  const [promotion, setPromotion] = useState<MemoPromotionRequest>();
+  const [promotionBusy, setPromotionBusy] = useState(false);
+  const [promotionError, setPromotionError] = useState('');
   const [jump, setJump] = useState<{ date: string; mode: MemoSchedule['mode']; field: string }>();
   useLayoutEffect(() => {
     if (jump?.date === selectedDate) document.getElementById(`memo-field-${jump.field}`)?.focus();
@@ -67,6 +72,7 @@ export function CalendarPanel({
     }
   }, [today, selectedDate]);
   const selectDate = (date: string) => {
+    setPromotion(undefined);
     setJump(undefined); setEditingSchedule(undefined); setExpandedHours(undefined); setSelectedDate(date); setMonth(date.slice(0, 7));
   };
   const selected = dateFromKey(selectedDate);
@@ -75,6 +81,7 @@ export function CalendarPanel({
   const draft = mode === 'hourly' && editingSchedule?.date === selectedDate ? editingSchedule : undefined;
   const extraHours = expandedHours?.date === selectedDate ? expandedHours.hours : undefined;
   const switchMode = (next: MemoSchedule['mode']) => {
+    setPromotion(undefined);
     setJump(undefined); setEditingSchedule(undefined); setExpandedHours(undefined);
     if (schedule.mode !== next) onScheduleChange(selectedDate, current => ({ ...current, mode: next }));
   };
@@ -97,13 +104,44 @@ export function CalendarPanel({
   const renderPeriod = (period: MemoPeriod, events?: ReactNode) => {
     const text = memos[selectedDate]?.[period] ?? '';
     const hours = occupiedHours.filter(hour => chatPeriodForHour(hour) === period);
+    const pending = promotion?.date === selectedDate && promotion.period === period ? promotion : undefined;
     return <div data-board-period={period} key={`${selectedDate}-${period}`}>
       <MemoField period={period} label={periodNames[period]} text={text}
         attachments={schedule.attachments?.[period] ?? ''}
         actions={text.trim() && onPromoteMemo && <button type="button" className="memo-add-file memo-promote"
-          onClick={() => void onPromoteMemo(selectedDate, period, text)}>转为日程</button>}
+          aria-expanded={Boolean(pending)} aria-controls={pending ? 'memo-promotion-form' : undefined}
+          onClick={() => {
+            setPromotionError('');
+            setPromotion(pending ? undefined : { date: selectedDate, period, text, startTime: '' });
+          }}>转为日程</button>}
         onAttachmentsChange={update => updateAttachments(period, update)}
         onChange={value => onChange(selectedDate, period, value)}>
+        {pending && onPromoteMemo && <form id="memo-promotion-form" className="memo-promotion-form" aria-label="备忘录转为日程"
+          onSubmit={async event => {
+            event.preventDefault();
+            if (promotionBusy) return;
+            setPromotionBusy(true);
+            setPromotionError('');
+            try {
+              await onPromoteMemo(pending);
+              setPromotion(undefined);
+            } catch (error) {
+              setPromotionError(error instanceof Error ? error.message : '转换未保存，请重试。');
+            } finally { setPromotionBusy(false); }
+          }}>
+          <span className="memo-promotion-date">{dateFormatter.format(selected)}</span>
+          <div className="memo-promotion-times">
+            <label>开始时间<input name="startTime" type="time" required autoFocus value={pending.startTime} disabled={promotionBusy}
+              onChange={event => setPromotion({ ...pending, startTime: event.target.value })} /></label>
+            <label>结束时间（可选）<input name="endTime" type="time" value={pending.endTime ?? ''} disabled={promotionBusy}
+              onChange={event => setPromotion({ ...pending, endTime: event.target.value || undefined })} /></label>
+          </div>
+          {promotionError && <span className="task-link-error" role="alert">{promotionError}</span>}
+          <div className="memo-promotion-actions">
+            <button type="button" className="memo-add-file" disabled={promotionBusy} onClick={() => setPromotion(undefined)}>取消</button>
+            <button type="submit" className="memo-add-file memo-promotion-submit" disabled={promotionBusy || !pending.startTime}>确认转换</button>
+          </div>
+        </form>}
         {events}
         {hours.length > 0 && <ul className="calendar-hour-notes" aria-label={`${periodNames[period]}的小时备忘录`}>
           {hours.map(hour => <li className="calendar-hour-note" key={hour}>
@@ -197,7 +235,7 @@ export function CalendarPanel({
       {onAgendaChange && <AgendaPanel onPlaceEvent={onPlaceEvent} key={selectedDate + mode} date={selectedDate} mode={mode} agenda={agenda} tasks={tasks}
         occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
         renderPeriod={renderPeriod} onJump={jumpTo}
-        onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
+        onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} onUndoMemoPromotion={onUndoMemoPromotion} />}
       {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda}
         hours={occupiedHours} extraHours={extraHours} onExpandHours={expand => setExpandedHours(expand ? { date: selectedDate, hours: memoHours } : undefined)} onUpdateText={onUpdateAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
@@ -207,7 +245,7 @@ export function CalendarPanel({
           if (occurrenceDate) onAgendaChange?.(setAgendaCompletion(agenda, id, occurrenceDate, completed, new Date().toISOString()));
         }}
         onDelete={onAgendaChange && (id => onAgendaChange({ ...agenda, events: agenda.events.filter(event => event.id !== id) }))}
-        onEdit={setEditEventId} onCreateTask={onCreateAgendaTask}
+        onEdit={setEditEventId} onCreateTask={onCreateAgendaTask} onUndoMemoPromotion={onUndoMemoPromotion}
         renderMemo={(hour, events) => <MemoField key={`${selectedDate}-hour-${hour}`} period={`hour-${hour}`} label={hourLabel(hour)} text={schedule.notes[hour] ?? ''}
           attachments={schedule.attachments?.[`hour-${hour}`] ?? ''} onAttachmentsChange={update => updateAttachments(`hour-${hour}`, update)}
           onChange={text => onScheduleChange(selectedDate, current => ({ ...current, notes: { ...current.notes, [hour]: text } }))}>{events}</MemoField>} />}

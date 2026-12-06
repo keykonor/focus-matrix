@@ -13,6 +13,7 @@ import type { AppSettings, QuadrantType, Task } from '../types';
 
 interface Props {
   source?: string;
+  scheduleLabel?: string;
   onPlace?: (id: string, target: BoardDateTarget) => void;
   task: Task;
   focus: boolean;
@@ -23,7 +24,7 @@ interface Props {
   onMove: (id: string, quadrant: QuadrantType) => void;
 }
 
-export function TaskItem({ task, source, onPlace, focus, fontSize, onChange, onDelete, onEnter, onMove }: Props) {
+export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize, onChange, onDelete, onEnter, onMove }: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const taskRef = useRef(task); taskRef.current = task;
   const imagePending = useRef(false);
@@ -139,6 +140,7 @@ export function TaskItem({ task, source, onPlace, focus, fontSize, onChange, onD
         if (event.relatedTarget instanceof Node && event.currentTarget.closest('.task-item')?.contains(event.relatedTarget)) return;
         if (!taskRef.current.text.trim() && !taskRef.current.subtasks?.length && !imagePending.current) onDelete(task.id);
       }} />
+      {scheduleLabel && <span className="task-schedule">{scheduleLabel}</span>}
       {addingImage && <span role="status" className="task-image-message">正在保存附件…</span>}
       {imageError && <span role="alert" className="task-image-message">{imageError}</span>}
       {ids.map((id, index) => <TaskImage key={`${id}-${index}`} id={id} onRemove={() => updateText(visibleTaskText(taskRef.current.text), imageIds(taskRef.current.text).filter((_, i) => i !== index))} />)}

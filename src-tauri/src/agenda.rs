@@ -39,6 +39,7 @@ pub(crate) fn validate(value: &Value) -> Result<(), String> {
             || !optional(e,"startTime",clock) || !optional(e,"endTime",|v| clock(v) && clock(&e["startTime"]) && v != &e["startTime"])
             || !optional(e,"deadline",|v| v.as_bool().is_some_and(|b| !b || (clock(&e["startTime"]) && e.get("endTime").is_none())))
             || !optional(e,"taskId",text) || !optional(e,"batchId",text) || !optional(e,"sourceText",Value::is_string)
+            || !optional(e,"memoPromotion",|v| date(&v["date"]) && matches!(v["period"].as_str(), Some("morning"|"afternoon"|"evening")) && text(&v["taskId"]))
             || !optional(e,"completedDates",|v| strings(v,date))
             || !optional(e,"repeat",|v| matches!(v.as_str(),Some("none"|"daily"|"weekly")))
             || !optional(e,"remindMinutes",|v| v.as_u64().is_some_and(|n| n <= 1440))
@@ -85,5 +86,9 @@ mod tests {
         a["events"][0]["startTime"] = json!("25:00"); assert!(validate(&a).is_err());
         a["events"][0]["startTime"] = json!("14:30"); a["events"][0]["batchId"] = json!("missing"); assert!(validate(&a).is_err());
         a["batches"] = json!([{"id":"missing","createdAt":"2026-11-14T00:00:00Z","eventIds":["e"]}]); assert!(validate(&a).is_ok());
+        a["events"][0]["memoPromotion"] = json!({"date":"2026-11-14","period":"morning","taskId":"task"});
+        assert!(validate(&a).is_ok());
+        a["events"][0]["memoPromotion"]["period"] = json!("hourly");
+        assert!(validate(&a).is_err());
     }
 }

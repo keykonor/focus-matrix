@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { captureCommit, planCommit, promoteMemoCommit } from './captureCommit';
+import { captureCommit, planCommit, promoteMemoCommit, undoMemoPromotion } from './captureCommit';
 import { defaultSettings } from './types';
 import { EMPTY_AGENDA, parseAgenda } from './agenda';
 import type { AppData } from './storage';
@@ -17,13 +17,41 @@ describe('narrow capture commits', () => {
     const date = '2026-11-18';
     const dailyMemoSchedules = { [date]: { mode: 'periods' as const, hours: [9], notes: { '9': '小时备忘' }, attachments: { afternoon: '附件' } } };
     const live = { ...current, dailyMemoSchedules, dailyMemos: { [date]: { morning: '保留', afternoon: '面试\n准备简历', evening: '', updatedAt: stamp } } };
-    const result = promoteMemoCommit(live, baseline, date, 'afternoon', '面试\n准备简历', stamp, () => 'memo');
-    expect(result.persisted.agenda?.events).toMatchObject([{ id: 'memo', date, period: 'afternoon', text: '面试\n准备简历' }]);
+    const request = { date, period: 'afternoon' as const, text: '面试\n准备简历', startTime: '19:30', endTime: '20:15' };
+    const result = promoteMemoCommit(live, baseline, request, stamp, id);
+    const [event] = parseAgenda(JSON.parse(JSON.stringify(result.persisted.agenda))).events;
+    const added = result.persisted.tasks[1];
+    expect(event).toMatchObject({ date, period: 'evening', startTime: '19:30', endTime: '20:15', taskId: added.id,
+      text: request.text, memoPromotion: { date, period: 'afternoon', taskId: added.id } });
+    expect(added).toMatchObject({ text: request.text, quadrant: 'important-not-urgent', completed: false });
     expect(result.persisted.dailyMemos[date]).toMatchObject({ morning: '保留', afternoon: '' });
     expect(result.persisted.dailyMemoSchedules).toEqual(dailyMemoSchedules);
-    expect(result.persisted.tasks).toEqual(baseline.tasks);
-    expect(result.visible.tasks).toEqual(current.tasks);
-    expect(() => promoteMemoCommit(result.visible, baseline, date, 'afternoon', '面试\n准备简历', stamp, id)).toThrow();
+    expect(result.persisted.tasks).toEqual([...baseline.tasks, added]);
+    expect(result.visible.tasks).toEqual([...current.tasks, added]);
+    expect(() => promoteMemoCommit(result.visible, baseline, request, stamp, id)).toThrow(/内容已变更/);
+    const undo = undoMemoPromotion(result.visible, result.persisted, event.id);
+    expect(undo.persisted.dailyMemos[date]).toMatchObject({ morning: '保留', afternoon: request.text, evening: '' });
+    expect(undo.persisted.agenda).toEqual(EMPTY_AGENDA);
+    expect(undo.persisted.dailyMemoSchedules).toEqual(dailyMemoSchedules);
+    expect(undo.persisted.tasks).toEqual(baseline.tasks);
+    expect(undo.visible.tasks).toEqual(current.tasks);
+  });
+  it('requires a valid start time and preserves independent memo and task edits on undo', () => {
+    const date = '2026-11-18';
+    const live = { ...current, dailyMemos: { [date]: { morning: '', afternoon: '', evening: '原备忘', updatedAt: stamp } } };
+    const request = { date, period: 'evening' as const, text: '原备忘', startTime: '' };
+    expect(() => promoteMemoCommit(live, baseline, request, stamp, id)).toThrow(/时间/);
+    const change = promoteMemoCommit(live, baseline, { ...request, startTime: '23:30', endTime: '01:00' }, stamp, id);
+    const [event] = change.visible.agenda!.events;
+    const edited = { ...change.visible.tasks[1], text: '待办新草稿' };
+    const next = { ...change.visible, tasks: [change.visible.tasks[0], edited],
+      agenda: { ...EMPTY_AGENDA, events: [{ ...event, date: '2026-11-19', text: '编辑过的日程' }] },
+      dailyMemos: { [date]: { ...live.dailyMemos[date], evening: '转换后新写的备忘' } } };
+    const undo = undoMemoPromotion(next, change.persisted, event.id);
+    expect(undo.persisted.dailyMemos[date].evening).toBe('转换后新写的备忘\n\n编辑过的日程');
+    expect(undo.visible.tasks).toEqual(next.tasks);
+    expect(undo.persisted.tasks).toEqual(change.persisted.tasks);
+    expect(() => undoMemoPromotion(undo.visible, undo.persisted, event.id)).toThrow();
   });
   it('adds confirmed tasks without committing unrelated matrix drafts', () => {
     const result = captureCommit(current, baseline, [draft], stamp, id);

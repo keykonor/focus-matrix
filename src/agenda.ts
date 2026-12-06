@@ -18,6 +18,7 @@ export interface CalendarEvent {
   createdAt: string;
   updatedAt: string;
   taskId?: string;
+  memoPromotion?: { date: string; period: MemoPeriod; taskId: string };
   batchId?: string;
   sourceText?: string;
   remindMinutes?: number;
@@ -82,10 +83,19 @@ function isEvent(value: unknown): value is CalendarEvent {
     optional(value.endTime, time => validTime(time) && value.startTime !== undefined && time !== value.startTime) &&
     optional(value.deadline, deadline => typeof deadline === 'boolean' && (!deadline || (value.startTime !== undefined && value.endTime === undefined))) &&
     optional(value.taskId, nonempty) && optional(value.batchId, nonempty) &&
+    optional(value.memoPromotion, source => isRecord(source) && validDate(source.date) &&
+      periods.includes(source.period as MemoPeriod) && nonempty(source.taskId)) &&
     optional(value.sourceText, text => typeof text === 'string') &&
     optional(value.completedDates, dates => uniqueList(dates, validDate)) &&
     optional(value.repeat, repeat => repeat === 'none' || repeat === 'daily' || repeat === 'weekly') &&
     optional(value.remindMinutes, minutes => typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440);
+}
+
+export function agendaTimeLabel(event: CalendarEvent): string {
+  if (!event.startTime) return '';
+  if (event.deadline) return `${event.startTime} 截止`;
+  if (!event.endTime) return event.startTime;
+  return `${event.startTime}–${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}`;
 }
 
 function isBatch(value: unknown): value is ImportBatch {

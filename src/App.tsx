@@ -12,7 +12,7 @@ import './assistant.css';
 import { Quadrant } from './components/Quadrant';
 import { SettingsModal } from './components/SettingsModal';
 import { CapturePanel, type CaptureSeed } from './components/CapturePanel';
-import { captureCommit, planCommit, promoteMemoCommit, type CaptureCommit } from './captureCommit';
+import { captureCommit, planCommit, promoteMemoCommit, undoMemoPromotion, type CaptureCommit, type MemoPromotionRequest } from './captureCommit';
 import type { CaptureDraft } from './captureModel';
 import type { PlanRequest } from './components/DayPlanner';
 import { TitleBar } from './components/TitleBar';
@@ -31,7 +31,7 @@ import { useToday } from './hooks/useToday';
 import { changeTask, newTask } from './taskModel';
 import { changeDiary } from './diary';
 import { chatEntryFingerprint, type ChatEntry, type ChatLayouts } from './chatImport';
-import { EMPTY_AGENDA, agendaLayout, dueReminders, type AgendaData } from './agenda';
+import { EMPTY_AGENDA, agendaLayout, agendaTimeLabel, dueReminders, type AgendaData } from './agenda';
 import { hasPendingImages } from './taskImages';
 import { cloudTasks, retainLocalSubtasks } from './subtasks';
 import { openDataStore, saveData, type AppData, type LocalDataStore } from './storage';
@@ -472,11 +472,15 @@ export default function App() {
     captureCommit(current, baseline, drafts, new Date().toISOString(), () => crypto.randomUUID()));
   const planDay = async (request: PlanRequest) => { await commitCaptureChange((current, baseline) =>
     planCommit(current, baseline, request, new Date().toISOString(), () => crypto.randomUUID())); };
-  const promoteMemo = async (date: string, period: MemoPeriod, text: string) => {
+  const promoteMemo = async (request: MemoPromotionRequest) => {
+    await commitCaptureChange((current, baseline) => promoteMemoCommit(current, baseline, request, new Date().toISOString(), () => crypto.randomUUID()));
+    setSaveNotice('已转为日程，并添加到四宫格待办');
+  };
+  const undoPromotion = async (id: string) => {
     try {
-      await commitCaptureChange((current, baseline) => promoteMemoCommit(current, baseline, date, period, text, new Date().toISOString(), () => crypto.randomUUID()));
-      setSaveNotice('备忘录已转为日程，可继续安排具体时间');
-    } catch (error) { setSaveNotice(error instanceof Error ? error.message : '转换未保存，请重试。'); }
+      await commitCaptureChange((current, baseline) => undoMemoPromotion(current, baseline, id));
+      setSaveNotice('已撤回转换，内容已放回原日期的备忘录');
+    } catch (error) { setSaveNotice(error instanceof Error ? error.message : '撤回未保存，请重试。'); }
   };
   const captureToImport = (seed: CaptureSeed) => {
     if (!canEdit()) return;
@@ -656,6 +660,12 @@ export default function App() {
     } catch (error) { setSaveNotice(error instanceof Error ? error.message : '关联任务未保存，请重试。'); }
   };
   const sources = new Map(agenda?.batches.flatMap(batch => batch.importedTasks?.map(item => [item.id, item.source] as const) ?? []));
+  const scheduleByTask = new Map<string, string>();
+  for (const event of agenda?.events ?? []) {
+    if (!event.memoPromotion || !event.taskId) continue;
+    const time = agendaTimeLabel(event);
+    scheduleByTask.set(event.taskId, time ? `${event.date} · ${time}` : event.date);
+  }
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
     {updating && <div className="save-error" role="status">正在保存当前完整版本并准备更新，请稍候…</div>}
@@ -694,7 +704,7 @@ export default function App() {
       onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
     <div className="assistant-columns" hidden={section !== 'today' || importOpen}>
       <main className="matrix" hidden={showCalendarOnly} aria-label="艾森豪威尔任务矩阵">
-        {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources}
+        {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources} scheduleByTask={scheduleByTask}
           tasks={tasks.filter(task => task.quadrant === quadrant && (settings.showCompleted || !task.completed))}
           focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
           onPlace={splitView ? onPlaceTask : undefined} onPlaceEvent={splitView ? onPlaceEvent : undefined} />)}
@@ -709,7 +719,7 @@ export default function App() {
         if (target) void onPlaceTask(id, target);
       }}>
         <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
-          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask} onPromoteMemo={promoteMemo}
+          agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask} onPromoteMemo={promoteMemo} onUndoMemoPromotion={undoPromotion}
           placed={placed} onPlaceEvent={splitView ? onPlaceEvent : undefined} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
             if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));
           }} onDiaryChange={updateDiary} onChange={updateMemo} />

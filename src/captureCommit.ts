@@ -5,9 +5,10 @@ import { changeMemo, isDateKey } from './calendarModel';
 import { defaultMemoSchedule } from './memoSchedule';
 import type { AppData } from './storage';
 import type { PlanRequest } from './components/DayPlanner';
-import type { MemoPeriod } from './types';
+import type { MemoPeriod, Task } from './types';
 
 export interface CaptureCommit { persisted: AppData; visible: AppData; count: number }
+export interface MemoPromotionRequest { date: string; period: MemoPeriod; text: string; startTime: string; endTime?: string }
 const time = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 function includeHours(data: AppData, entries: { date: string; startTime?: string }[]): AppData {
   let schedules = data.dailyMemoSchedules;
@@ -38,12 +39,38 @@ export function captureCommit(current: AppData, baseline: AppData, drafts: Captu
   const visible = includeHours({ ...current, tasks: [...current.tasks, ...added], agenda: imported.agenda }, entries);
   return result(current, baseline, visible, added, added.length + imported.count);
 }
-export function promoteMemoCommit(current: AppData, baseline: AppData, date: string, period: MemoPeriod, text: string, now: string, createId: () => string): CaptureCommit {
+export function promoteMemoCommit(current: AppData, baseline: AppData, request: MemoPromotionRequest, now: string, createId: () => string): CaptureCommit {
+  const { date, period, text, startTime, endTime } = request;
+  if (!isDateKey(date) || !time(startTime) || (endTime && (!time(endTime) || endTime === startTime))) throw Error('请核对日期和起止时间。');
   if (!text.trim() || current.dailyMemos[date]?.[period] !== text) throw Error('备忘录内容已变更，请重新选择。');
   const agenda = current.agenda ?? EMPTY_AGENDA;
-  const event: CalendarEvent = { id: createId(), date, period, text, completed: false, createdAt: now, updatedAt: now };
+  const task: Task = { id: createId(), text, quadrant: 'important-not-urgent', completed: false, createdAt: now, updatedAt: now };
+  const event: CalendarEvent = { id: createId(), date, period: chatPeriodForHour(Number(startTime.slice(0, 2))),
+    startTime, ...(endTime && { endTime }), text, completed: false, createdAt: now, updatedAt: now, taskId: task.id,
+    memoPromotion: { date, period, taskId: task.id } };
   const next = parseAgenda({ ...agenda, events: [...agenda.events, event] });
-  return result(current, baseline, { ...current, agenda: next, dailyMemos: changeMemo(current.dailyMemos, date, period, '') });
+  return result(current, baseline, { ...current, agenda: next, tasks: [...current.tasks, task],
+    dailyMemos: changeMemo(current.dailyMemos, date, period, '') }, [task]);
+}
+
+export function undoMemoPromotion(current: AppData, baseline: AppData, eventId: string): CaptureCommit {
+  const agenda = current.agenda ?? EMPTY_AGENDA;
+  const event = agenda.events.find(item => item.id === eventId);
+  if (!event?.memoPromotion) throw Error('这条日程无法撤回转换。');
+  const { date, period, taskId } = event.memoPromotion;
+  const memo = current.dailyMemos[date]?.[period] ?? '';
+  const text = memo && memo !== event.text ? `${memo}\n\n${event.text}` : event.text;
+  const events = agenda.events.filter(item => item.id !== eventId);
+  const savedTask = baseline.tasks.find(task => task.id === taskId);
+  const liveTask = current.tasks.find(task => task.id === taskId);
+  // Keep a generated task if it has independent edits or another schedule.
+  const removeTask = savedTask && savedTask.createdAt === event.createdAt && savedTask.updatedAt === savedTask.createdAt &&
+    !savedTask.completed && JSON.stringify(liveTask) === JSON.stringify(savedTask) && !events.some(item => item.taskId === taskId);
+  const visible: AppData = { ...current, agenda: { ...agenda, events, receipts: agenda.receipts.filter(item => item.eventId !== eventId) },
+    dailyMemos: changeMemo(current.dailyMemos, date, period, text), tasks: removeTask ? current.tasks.filter(task => task.id !== taskId) : current.tasks };
+  const commit = result(current, baseline, visible);
+  if (removeTask) commit.persisted.tasks = baseline.tasks.filter(task => task.id !== taskId);
+  return commit;
 }
 export function planCommit(current: AppData, baseline: AppData, request: PlanRequest, now: string, createId: () => string): CaptureCommit {
   if (!isDateKey(request.date) || !time(request.startTime) || (request.endTime && (!time(request.endTime) || request.endTime === request.startTime))) throw Error('请核对日期和起止时间。');

@@ -21,6 +21,7 @@ interface Props {
   onPlan: (request: PlanRequest) => Promise<void>;
   onComplete: (eventId: string, completed: boolean) => void;
   onCreateTask?: (eventId: string) => void;
+  onUndoMemoPromotion?: (eventId: string) => Promise<void>;
   onDelete?: (eventId: string) => void;
   onEdit: (eventId: string) => void;
 }
@@ -31,7 +32,7 @@ const hourTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 const eventTime = (event: { startTime?: string; endTime?: string; deadline?: boolean }) => !event.startTime ? '待安排' :
   event.deadline ? `${event.startTime} 截止` : event.endTime ? `${event.startTime}—${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}` : `${event.startTime} 开始`;
 
-export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, extraHours, onExpandHours, renderMemo, onUpdateText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
+export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, extraHours, onExpandHours, renderMemo, onUpdateText, onPlan, onComplete, onCreateTask, onUndoMemoPromotion, onDelete, onEdit }: Props) {
   const [now, setNow] = useState(() => new Date());
   const [editingMemoHour, setEditingMemoHour] = useState<number>();
   const [proposal, setProposal] = useState<Proposal>();
@@ -115,6 +116,7 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, extraHour
     <button type="button" onClick={click => propose(event.id, undefined, click.currentTarget)}>安排时间</button>
     <button type="button" onClick={() => onEdit(event.id)}>详细设置</button>
     {!event.taskId && onCreateTask && <button type="button" onClick={() => onCreateTask(event.id)}>生成待办</button>}
+    {event.memoPromotion && onUndoMemoPromotion && <button type="button" className="agenda-undo-promotion" onClick={() => void onUndoMemoPromotion(event.id)}>撤回转换</button>}
     {onDelete && <button type="button" onClick={click => {
       deleteTrigger.current = click.currentTarget;
       setDeleteId(event.id);

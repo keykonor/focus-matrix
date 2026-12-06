@@ -254,6 +254,7 @@ button { cursor: pointer; }
 .task-text { display: block; flex: 1; min-width: 0; width: 100%; min-height: 24px; padding: 3px 0; border: 0; outline: 0; background: transparent; color: inherit; font-size: var(--task-font-size, 16px); font-weight: 500; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; }
 .task-text::placeholder { color: rgba(52, 103, 77, .45); font-weight: 400; }
 .is-complete .task-text { text-decoration: line-through; opacity: .46; }
+.task-schedule { display: block; color: #3d6757; font-size: .75rem; line-height: 1.4; margin-block-end: 3px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .delete-button { flex: none; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--accent); font-size: 21px; line-height: 1; opacity: 0; }
 .task-item:hover .delete-button, .task-item:focus-within .delete-button { opacity: .52; }
 .delete-button:hover { opacity: 1 !important; background: rgba(255, 255, 255, .28); }
@@ -357,6 +358,14 @@ button { cursor: pointer; }
 .memo-field-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .memo-add-file { padding: 3px 6px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.22); color: #416a50; font-size: 11px; }
 .memo-add-file:hover { background: rgba(255,255,255,.55); }
+.memo-promotion-form { display: grid; gap: 8px; margin-block: 8px; padding: 10px; border: 1px solid #bdd3c3; border-radius: 5px; color: #365e49; font-size: .8125rem; }
+.memo-promotion-date { font-weight: 600; }
+.memo-promotion-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr)); gap: 8px; }
+.memo-promotion-times label { display: grid; gap: 4px; min-width: 0; }
+.memo-promotion-times input { min-width: 0; width: 100%; padding: 4px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.64); color: inherit; font: inherit; }
+.memo-promotion-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.memo-promotion-actions button { min-height: 28px; }
+.memo-promotion-submit:not(:disabled) { background: #e0eee4; border-color: #8caf99; }
 .memo-afternoon .memo-label { color: #477b7c; }
 .memo-evening .memo-label { color: #52798f; }
 .memo-text { display: block; width: 100%; min-height: 65px; padding: 8px 2px; border: 0; border-bottom: 1px solid rgba(94,143,122,.18); border-radius: 0; background: transparent; color: #365d50; font-size: var(--task-font-size, 16px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; outline: 0; }

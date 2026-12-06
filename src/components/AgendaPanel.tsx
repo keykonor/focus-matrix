@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
-import { agendaConflicts, agendaForDate, agendaPeriod, agendaPeriodSlices, isAgendaDeadline, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
+import { agendaConflicts, agendaForDate, agendaPeriod, agendaPeriodSlices, agendaTimeLabel, isAgendaDeadline, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { hourLabel } from '../memoSchedule';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
@@ -25,6 +25,7 @@ interface Props {
   onChange: (next: AgendaData) => void;
   onJump: (mode: Props['mode'], field: string) => void;
   onCreateTask?: (eventId: string) => void;
+  onUndoMemoPromotion?: (eventId: string) => Promise<void>;
   editEventId?: string;
   onEditConsumed?: () => void;
 }
@@ -43,18 +44,11 @@ function AgendaText({ text, onLinkError }: { text: string; onLinkError: () => vo
   })}</>;
 }
 
-function agendaTimeLabel(event: CalendarEvent) {
-  return event.startTime
-      ? event.deadline ? event.startTime + ' 截止' : event.endTime
-        ? event.startTime + '–' + (event.endTime < event.startTime ? '次日 ' : '') + event.endTime : event.startTime
-      : '';
-}
-
 function editorDraft(event: CalendarEvent): Draft {
   return { ...event, period: agendaPeriod(event), deadline: event.deadline ?? (isAgendaDeadline(event) || undefined) };
 }
 
-export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedPeriods, occupiedHours, renderPeriod, onChange, onJump, onCreateTask, editEventId, onEditConsumed }: Props) {
+export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedPeriods, occupiedHours, renderPeriod, onChange, onJump, onCreateTask, onUndoMemoPromotion, editEventId, onEditConsumed }: Props) {
   const [draft, setDraft] = useState<Draft>();
   const [deleteId, setDeleteId] = useState<string>();
   const [linkError, setLinkError] = useState(false);
@@ -137,6 +131,7 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
       </div>
       <div className="agenda-item-actions">
         {!event.taskId && onCreateTask && <button type="button" onClick={() => onCreateTask(event.id)}>生成任务</button>}
+        {event.memoPromotion && onUndoMemoPromotion && <button type="button" className="agenda-undo-promotion" onClick={() => void onUndoMemoPromotion(event.id)}>撤回转换</button>}
         <button type="button" className="agenda-edit" onClick={() => {
           setDraft(editorDraft(event));
           const field = mode === 'hourly' ? '.agenda-start-time' : 'textarea';
