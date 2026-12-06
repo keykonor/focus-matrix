@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -12,12 +12,13 @@ pub struct ReaderIssue {
 #[derive(Serialize)]
 pub struct ReaderLibrary {
     directory: String,
+    revision: String,
     issues: Vec<ReaderIssue>,
 }
 
 #[derive(serde::Deserialize)]
 struct Index {
-    schema: String,
+    schema: Option<String>,
     version: u32,
     issues: Vec<IndexEntry>,
 }
@@ -46,7 +47,7 @@ struct IssueFile {
     text: String,
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(root: &Path, name: &str) -> Result<T, String> {
+fn read_file(root: &Path, name: &str) -> Result<Vec<u8>, String> {
     use std::{fs, io::Read};
     let path = fs::canonicalize(root.join(name)).map_err(|_| format!("找不到 {name}"))?;
     if !path.starts_with(root) { return Err("刊期文件位于资料目录以外".into()); }
@@ -54,21 +55,61 @@ fn read_json<T: serde::de::DeserializeOwned>(root: &Path, name: &str) -> Result<
     let limit = 16 * 1024 * 1024;
     fs::File::open(path).and_then(|file| file.take(limit + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
     if bytes.len() > limit as usize { return Err(format!("{name} 超过读取上限")); }
-    serde_json::from_slice(&bytes).map_err(|_| format!("{name} 格式不正确"))
+    Ok(bytes)
 }
 
-fn load_library(path: &Path) -> Result<ReaderLibrary, String> {
+fn library_directory(path: &Path) -> PathBuf {
+    let project = if path.file_name().is_some_and(|name| name == "data") {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    if project.join("daily/index.json").is_file() {
+        project.join("daily")
+    } else if path.join("data/index.json").is_file() {
+        path.join("data")
+    } else {
+        path.to_owned()
+    }
+}
+
+fn valid_archive_file(file: &str, date: &str) -> bool {
+    let valid_day = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| {
+        if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }
+    });
+    if !valid_day { return false; }
+    match file.strip_prefix(date).and_then(|name| name.strip_suffix(".md")) {
+        Some("") => true,
+        Some(tail) => tail.strip_prefix('.').is_some_and(|hash| {
+            (12..=24).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        }),
+        None => false,
+    }
+}
+
+fn load_library(path: &Path, known_revision: Option<&str>) -> Result<Option<ReaderLibrary>, String> {
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
-    let directory = if path.join("data/index.json").is_file() { path.join("data") } else { path.to_owned() };
-    let root = directory.canonicalize().map_err(|_| "请选择含 data/index.json 的阅读项目或其 data 目录")?;
-    let index: Index = read_json(&root, "index.json")?;
-    if index.schema != "ai-daily-reader/issues" || index.version != 1 { return Err("不支持的刊期索引格式".into()); }
+    let directory = library_directory(path);
+    let root = directory.canonicalize().map_err(|_| "请选择 AI 日报项目或其资料目录")?;
+    let index_bytes = read_file(&root, "index.json")?;
+    let revision = format!("{:x}", Sha256::digest(&index_bytes));
+    if known_revision == Some(revision.as_str()) { return Ok(None); }
+    let index: Index = serde_json::from_slice(&index_bytes).map_err(|_| "刊期索引格式不正确")?;
+    let archive = index.schema.is_none() && directory.file_name().is_some_and(|name| name == "daily");
+    if index.version != 1 || (!archive && index.schema.as_deref() != Some("ai-daily-reader/issues")) {
+        return Err("不支持的刊期索引格式".into());
+    }
     let mut winners: HashMap<(String, String), IndexEntry> = HashMap::new();
     for entry in index.issues.into_iter().filter(|e| e.superseded_by.is_none()) {
         let id = &entry.publication_id;
+        let valid_file = if archive {
+            valid_archive_file(&entry.file, &entry.date)
+        } else {
+            entry.file == format!("issues/{id}.json")
+        };
         if id.is_empty() || id.len() > 120 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || entry.file != format!("issues/{id}.json") { return Err("刊期文件名无效".into()); }
+            || !valid_file { return Err("刊期文件名无效".into()); }
         let key = (entry.date.clone(), entry.content_key.clone());
         let better = winners.get(&key).map_or(true, |old| {
             (entry.media_count, &entry.published_at) > (old.media_count, &old.published_at)
@@ -80,25 +121,33 @@ fn load_library(path: &Path) -> Result<ReaderLibrary, String> {
         .cmp(&(&a.date, &a.published_at, a.edition, &a.publication_id)));
     let mut issues = Vec::with_capacity(entries.len());
     for entry in entries {
-        let body: IssueFile = read_json(&root, &entry.file)?;
-        if body.schema != "ai-daily-reader/issue" || body.publication_id != entry.publication_id
-            || body.date != entry.date || body.edition != entry.edition
-            || format!("{:x}", Sha256::digest(body.text.as_bytes())) != entry.sha256 {
+        let bytes = read_file(&root, &entry.file)?;
+        let text = if archive {
+            String::from_utf8(bytes).map_err(|_| "刊期正文编码不正确")?
+        } else {
+            let body: IssueFile = serde_json::from_slice(&bytes).map_err(|_| "刊期正文格式不正确")?;
+            if body.schema != "ai-daily-reader/issue" || body.publication_id != entry.publication_id
+                || body.date != entry.date || body.edition != entry.edition {
+                return Err(format!("{} 刊期标识与索引不一致", entry.date));
+            }
+            body.text
+        };
+        if format!("{:x}", Sha256::digest(text.as_bytes())) != entry.sha256 {
             return Err(format!("{} 正文与索引不一致，请刷新重试", entry.date));
         }
-        issues.push(ReaderIssue { publication_id: body.publication_id, date: body.date, edition: body.edition, text: body.text });
+        issues.push(ReaderIssue { publication_id: entry.publication_id, date: entry.date, edition: entry.edition, text });
     }
-    Ok(ReaderLibrary { directory: directory.to_string_lossy().into_owned(), issues })
+    Ok(Some(ReaderLibrary { directory: directory.to_string_lossy().into_owned(), revision, issues }))
 }
 
 #[tauri::command]
-pub async fn read_reader_library(app: tauri::AppHandle, directory: Option<String>) -> Result<ReaderLibrary, String> {
+pub async fn read_reader_library(app: tauri::AppHandle, directory: Option<String>, revision: Option<String>) -> Result<Option<ReaderLibrary>, String> {
     use tauri::Manager;
     let path = match directory {
         Some(value) => std::path::PathBuf::from(value),
-        None => app.path().document_dir().map_err(|e| e.to_string())?.join("ChatGPT/本地/ai-daily-reader/data"),
+        None => app.path().document_dir().map_err(|e| e.to_string())?.join("ChatGPT/本地/ai-daily-reader"),
     };
-    tauri::async_runtime::spawn_blocking(move || load_library(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || load_library(&path, revision.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -146,6 +195,36 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn refreshes_the_published_markdown_archive_before_the_web_mirror() {
+        let folder = std::env::temp_dir().join(format!("reader-live-{}", std::process::id()));
+        let daily = folder.join("daily");
+        fs::create_dir_all(folder.join("data")).unwrap();
+        fs::create_dir_all(&daily).unwrap();
+        fs::write(folder.join("data/index.json"), "stale mirror").unwrap();
+        let entry = |id: &str, date: &str, text: &str| {
+            let file = format!("{date}.md");
+            fs::write(daily.join(&file), text).unwrap();
+            json!({"publicationId":id,"date":date,"edition":1,"publishedAt":format!("{date}T09:00:00Z"),
+                "contentKey":id,"mediaCount":0,"sha256":format!("{:x}",Sha256::digest(text.as_bytes())),"file":file})
+        };
+        let first = entry("first", "2026-12-05", "历史刊期");
+        let index = daily.join("index.json");
+        fs::write(&index, json!({"version":1,"issues":[first.clone()]}).to_string()).unwrap();
+        let loaded = load_library(&folder.join("data"), None).unwrap().unwrap();
+        assert_eq!(loaded.issues[0].text, "历史刊期");
+        assert!(load_library(&folder, Some(&loaded.revision)).unwrap().is_none());
+
+        let new = entry("new", "2026-12-06", "今日刊期");
+        fs::write(&index, json!({"version":1,"issues":[first,new]}).to_string()).unwrap();
+        let updated = load_library(&folder, Some(&loaded.revision)).unwrap().unwrap();
+        assert_eq!(updated.issues[0].text, "今日刊期");
+        assert_eq!(updated.issues.len(), 2);
+        fs::write(daily.join("2026-12-06.md"), "正文不完整").unwrap();
+        assert!(load_library(&folder, Some(&loaded.revision)).is_err());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn reads_only_indexed_publications_and_preserves_distinct_editions() {
         let dir = std::env::temp_dir().join(format!("reader-fixture-{}", std::process::id()));
         fs::create_dir_all(dir.join("issues")).unwrap();
@@ -161,12 +240,13 @@ mod tests {
         }
         let index = json!({"schema":"ai-daily-reader/issues","version":1,"issues":entries});
         fs::write(dir.join("index.json"), index.to_string()).unwrap();
-        let result = load_library(&dir).unwrap();
+        let result = load_library(&dir, None).unwrap().unwrap();
+        assert!(load_library(&dir, Some(&result.revision)).unwrap().is_none());
         assert_eq!(result.issues.len(), 2);
         assert!(result.issues.iter().any(|i| i.publication_id == "illustrated"));
         assert!(result.issues.iter().any(|i| i.text == "不同正文"));
         fs::write(dir.join("issues/second.json"), r#"{"schema":"ai-daily-reader/issue","publicationId":"second","date":"2026-11-10","edition":2,"text":"改动"}"#).unwrap();
-        assert!(load_library(&dir).is_err());
+        assert!(load_library(&dir, None).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

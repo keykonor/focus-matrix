@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { excerptDate, excerptSource, issueLabel, questionContext, readerBlocks, searchBlocks, type ReaderBlock, type ReaderIssue } from '../readerContent';
-import { importReaderFile, manualIssues, readLibrary, readerSetting, saveReaderSetting } from '../readerLibrary';
+import { importReaderFile, manualIssues, observeReaderLibrary, readLibraryUpdate, readerSetting, saveReaderSetting } from '../readerLibrary';
 import { ReaderMarkdown } from './ReaderMarkdown';
 import { ReaderSidebar } from './ReaderSidebar';
 import './assistantReader.css';
@@ -86,7 +86,7 @@ function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExt
     </div>
     <article aria-label="本期正文" ref={article} tabIndex={0} className="reader-body" onScroll={remember}
       onMouseUp={captureSelection} onKeyUp={captureSelection} onTouchEnd={() => requestAnimationFrame(captureSelection)}>
-      <ReaderMarkdown blocks={blocks} onError={setNotice} />
+      <div className="reader-mail-paper"><ReaderMarkdown blocks={blocks} onError={setNotice} /></div>
     </article>
     {selection.text && <div className="reader-selection">
       <span title={selection.text}>“{selection.text}”</span>
@@ -108,11 +108,13 @@ function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExt
   </div>;
 }
 
-export function AssistantReader({ onExtract, onExcerpt, expanded, today }: ReaderActions & { expanded: boolean; today: string }) {
+export function AssistantReader({ onExtract, onExcerpt, active, expanded, today }: ReaderActions & { active: boolean; expanded: boolean; today: string }) {
   const [published, setPublished] = useState<ReaderIssue[]>([]);
   const [manual, setManual] = useState(manualIssues);
   const [id, setId] = useState(() => readerSetting('current'));
   const [message, setMessage] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const loadedRevision = useRef({ directory: '', revision: '' });
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [directory, setDirectory] = useState(() => readerSetting('directory'));
@@ -124,7 +126,8 @@ export function AssistantReader({ onExtract, onExcerpt, expanded, today }: Reade
   const current = issues.find(item => item.publicationId === id) ?? issues[0];
   const selectedDate = (expanded ? emptyDate : undefined) ?? current?.date ?? today;
   const shown = expanded && emptyDate ? issues.find(issue => issue.date === emptyDate) : current;
-  const blocks = useMemo(() => shown ? readerBlocks(shown.text) : [], [shown?.text]);
+  const blocks = useMemo(() => shown ? readerBlocks(shown.text, shown.date) : [], [shown?.text, shown?.date]);
+  const newest = published[0];
   const headings = blocks.filter(block => block.level >= 1 && block.level <= 3 && block.text);
   const selectIssue = (issue: ReaderIssue) => {
     setId(issue.publicationId);
@@ -142,19 +145,40 @@ export function AssistantReader({ onExtract, onExcerpt, expanded, today }: Reade
   const jump = (line: number) =>
     article.current?.querySelector('[data-reader-line="' + line + '"]')?.scrollIntoView({ block: 'start' });
   useEffect(() => {
-    let live = true;
-    setLoading(true); setMessage('');
-    readLibrary(directory).then(library => {
-      if (!live) return;
-      setPublished(library.issues);
-      saveReaderSetting('directory', directory);
-    }).catch(error => { if (live) setMessage('无法读取已发布刊期。' + String(error)); })
-      .finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [directory, revision]);
+    if (!active) return;
+    const cached = loadedRevision.current;
+    const previous = cached.directory === directory ? cached.revision : '';
+    if (!previous) setLoading(true);
+    const watcher = observeReaderLibrary(
+      previousRevision => readLibraryUpdate(directory, previousRevision),
+      library => {
+        if (library) {
+          loadedRevision.current = { directory, revision: library.revision };
+          setPublished(library.issues);
+          saveReaderSetting('directory', directory);
+        }
+        setSyncError('');
+        setLoading(false);
+      },
+      error => {
+        setSyncError('无法读取已发布刊期。' + String(error));
+        setLoading(false);
+      },
+      previous,
+    );
+    window.addEventListener('focus', watcher.refresh);
+    document.addEventListener('visibilitychange', watcher.refresh);
+    return () => {
+      watcher.stop();
+      window.removeEventListener('focus', watcher.refresh);
+      document.removeEventListener('visibilitychange', watcher.refresh);
+    };
+  }, [active, directory, revision]);
   useEffect(() => {
-    if (current && !loading) saveReaderSetting('current', current.publicationId);
-  }, [current?.publicationId, loading]);
+    if (!current || loading) return;
+    if (id !== current.publicationId) setId(current.publicationId);
+    saveReaderSetting('current', current.publicationId);
+  }, [current?.publicationId, id, loading]);
   async function choose() {
     try {
       const path = await invoke<string | null>('choose_reader_directory');
@@ -173,7 +197,12 @@ export function AssistantReader({ onExtract, onExcerpt, expanded, today }: Reade
         {!issues.length && <option value="">暂无刊期</option>}
       </select>}</div>
       <div className="reader-actions">
-        <button onClick={() => setRevision(v => v + 1)} disabled={loading}>{loading ? '读取中…' : '刷新刊期'}</button>
+        {newest && shown?.publicationId !== newest.publicationId &&
+          <button onClick={() => selectIssue(newest)}>查看最新刊期 · {newest.date}</button>}
+        <button onClick={() => {
+          loadedRevision.current = { directory, revision: '' };
+          setRevision(v => v + 1);
+        }} disabled={loading}>{loading ? '读取中…' : '刷新刊期'}</button>
         <button onClick={() => void choose()}>选择资料目录</button>
         <button onClick={() => filePicker.current?.click()}>导入旧稿</button>
         <input type="file" hidden ref={filePicker} accept=".md,.markdown,.txt,.json" onChange={async e => {
@@ -187,11 +216,12 @@ export function AssistantReader({ onExtract, onExcerpt, expanded, today }: Reade
             setMessage('已导入 ' + file.name);
           } catch (error) { setMessage('导入失败。' + String(error)); }
         }} /></div></header>
+    {syncError && <p role="status" className="reader-notice">{syncError}</p>}
     {message && <p role="status" className="reader-notice">{message}</p>}
     <div className="reader-layout">
       {expanded && <ReaderSidebar today={today} month={viewedMonth ?? selectedDate.slice(0, 7)} date={selectedDate}
         issues={issues} current={shown} headings={headings} onMonth={setViewedMonth} onDate={selectDate} onIssue={selectIssue} onJump={jump} />}
-      <div className="reader-issue" style={size ? { fontSize: size } : undefined}>
+      <div className="reader-issue" style={size ? { '--reader-mail-size': size + 'px' } as CSSProperties : undefined}>
         {shown ? <ReaderArticle key={shown.publicationId} issue={shown} blocks={blocks} headings={headings}
           expanded={expanded} article={article} jump={jump} onExtract={onExtract} onExcerpt={onExcerpt} />
           : !loading && <p className="reader-empty">{issues.length || emptyDate ? '当天暂无日报。选择带圆点的日期查看。'

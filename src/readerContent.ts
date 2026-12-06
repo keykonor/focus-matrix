@@ -12,6 +12,7 @@ export interface ReaderBlock {
   text: string;
   level: number;
   section: string;
+  recency?: 'today' | 'earlier';
 }
 
 export function readerUrl(text: string) {
@@ -21,20 +22,58 @@ export function readerUrl(text: string) {
   } catch { return ''; }
 }
 
-export function readerBlocks(text: string) {
+const story = /^\d{1,2}\s*(?:[｜|、．]|\.\s+)\s*\S/;
+const storyDateField = /^消息日期\s*[:：]\s*(\d{4}-\d{2}-\d{2})$/;
+const windowNote = /^(?:检索范围|时效性?说明)(?:\s|[:：]|$)/;
+const headerMetadata = /^(?:日报短标题|判断短标题|信息截止|信息范围|(?:重点|优先)检索(?:窗口)?|重点窗口|补充(?:窗口|观察(?:窗口)?)|本(?:次|期)精选)(?:\s|[:：]|$)/;
+const headerSection = /^(?:(?:今日)?核心判断|(?:今日)?重要情报总览)/;
+
+function dateTag(blocks: ReaderBlock[], index: number, issueDate: string): ReaderBlock['recency'] {
+  const heading = blocks[index];
+  let event = false;
+  let inferred: string | undefined;
+  for (let i = index + 1; i < blocks.length; i++) {
+    const block = blocks[i];
+    if (block.level && (block.level <= heading.level || story.test(block.text))) break;
+    const metadata = block.text.match(storyDateField)?.[1];
+    if (metadata) return isDateKey(metadata) ? (metadata === issueDate ? 'today' : 'earlier') : undefined;
+    if (block.text.startsWith('【')) event = block.text.startsWith('【事件】');
+    if (inferred || (!event && !/^(?:原始日期|(?:20\d{2}\s*年\s*)?\d{1,2}\s*月)/.test(block.text))) continue;
+    const date = block.text.match(/(?<!\d)(?:(20\d{2})\s*[年/-]\s*)?(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|[-/]\s*(\d{1,2})(?!\d))/);
+    if (!date) continue;
+    const month = Number(date[2]);
+    const year = date[1] ? Number(date[1]) : Number(issueDate.slice(0, 4)) - Number(month > Number(issueDate.slice(5, 7)));
+    const candidate = [year, String(month).padStart(2, '0'), (date[3] ?? date[4]).padStart(2, '0')].join('-');
+    if (isDateKey(candidate)) inferred = candidate;
+  }
+  return inferred ? (inferred === issueDate ? 'today' : 'earlier') : undefined;
+}
+
+export function readerBlocks(text: string, issueDate?: string) {
   const blocks: ReaderBlock[] = [];
   let section = '';
+  let header = true;
+  let skippingNote = false;
+  const dailyIssueDate = /^#\s+《?AI\s*前沿发展日报/im.test(text) ? issueDate : undefined;
   const lines = text.replace(/<heartbeat\b[^>]*>[\s\S]*?(?:<\/heartbeat>|$)/gi, '').split(/\r?\n/);
   lines.forEach((line, i) => {
     const raw = line.trim();
-    if (!raw) return;
+    const plain = raw.replace(/^>+\s*/, '').replaceAll('**', '').trim();
     const heading = raw.match(/^(#{1,6})\s+(.+)$/);
+    if (!raw || heading || headerSection.test(plain) || raw.startsWith('- ') || raw.startsWith('|')) skippingNote = false;
+    if (heading && heading[1].length > 1) header = false;
+    if (dailyIssueDate && windowNote.test(plain)) skippingNote = true;
+    if (!raw || skippingNote || (dailyIssueDate && header && headerMetadata.test(plain))) return;
     const visible = (heading?.[2] ?? raw).replace(/!?\[([^\]]*)\]\([^)]+\)/g, '$1')
       .replace(/\*\*|__|^\s*[-*]\s+|[*\x60]/g, '').trim();
     if (heading && heading[1].length <= 2) section = visible;
     blocks.push({ line: i + 1, raw, text: visible, level: heading?.[1].length ?? 0, section });
   });
-  return blocks;
+  if (!dailyIssueDate) return blocks;
+  for (const [index, block] of blocks.entries()) {
+    if (block.level >= 2 && story.test(block.text)) block.recency = dateTag(blocks, index, dailyIssueDate);
+  }
+  return blocks.filter(block => !storyDateField.test(block.text));
 }
 
 export function excerptDate(issue: ReaderIssue, blocks: ReaderBlock[], line: number) {

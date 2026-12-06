@@ -2,13 +2,46 @@ import { invoke } from '@tauri-apps/api/core';
 import { localDateKey } from './calendarModel';
 import { importDate, issueLabel, type ReaderIssue } from './readerContent';
 
-export interface ReaderLibrary { directory: string; issues: ReaderIssue[] }
+export interface ReaderLibrary { directory: string; revision: string; issues: ReaderIssue[] }
 const prefix = 'zhixu.reader.';
 export function readerSetting(key: string) { return localStorage.getItem(prefix + key) ?? ''; }
 export function saveReaderSetting(key: string, value: string) { localStorage.setItem(prefix + key, value); }
 
 export function readLibrary(directory = readerSetting('directory')) {
-  return invoke<ReaderLibrary>('read_reader_library', { directory: directory || null });
+  return invoke<ReaderLibrary>('read_reader_library', { directory: directory || null, revision: null });
+}
+
+export function readLibraryUpdate(directory: string, revision: string) {
+  return invoke<ReaderLibrary | null>('read_reader_library', { directory: directory || null, revision: revision || null });
+}
+
+export function observeReaderLibrary(
+  load: (revision: string) => Promise<ReaderLibrary | null>,
+  onResult: (library: ReaderLibrary | null) => void,
+  onError: (error: unknown) => void,
+  revision = '',
+) {
+  let pending = false;
+  let stopped = false;
+
+  async function refresh() {
+    if (pending || stopped) return;
+    pending = true;
+    try {
+      const library = await load(revision);
+      if (stopped) return;
+      if (library) revision = library.revision;
+      onResult(library);
+    } catch (error) {
+      if (!stopped) onError(error);
+    } finally {
+      pending = false;
+    }
+  }
+
+  void refresh();
+  const timer = setInterval(refresh, 3000);
+  return { refresh, stop() { stopped = true; clearInterval(timer); } };
 }
 export function manualIssues(): ReaderIssue[] {
   const stored = readerSetting('imports');
