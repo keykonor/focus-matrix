@@ -1,5 +1,5 @@
 import { hasMemo, isDateKey } from './calendarModel';
-import type { DailyMemoSchedules, MemoSchedule } from './memoSchedule';
+import { memoPeriodBounds, type DailyMemoSchedules, type MemoSchedule } from './memoSchedule';
 import type { DailyMemos, MemoPeriod } from './types';
 
 export type ChatLayout = MemoSchedule['mode'];
@@ -26,6 +26,7 @@ export interface ChatEntry {
 }
 
 export interface ChatPreview {
+  allDay?: boolean;
   date?: string;
   timeMode?: ChatLayout;
   period?: MemoPeriod;
@@ -42,7 +43,8 @@ export function chatTimeLabel(hour: number, minute: number): string {
 }
 
 export function chatPeriodForHour(hour: number): MemoPeriod {
-  return hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
+  const minute = hour * 60;
+  return minute < memoPeriodBounds.morning.end ? 'morning' : minute < memoPeriodBounds.afternoon.end ? 'afternoon' : 'evening';
 }
 
 export function hasDeadlineMarker(text: string): boolean {

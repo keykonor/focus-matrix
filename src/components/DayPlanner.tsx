@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { agendaForDate, overnightAgendaForDate, type AgendaData, type AgendaOccurrence } from '../agenda';
 import { isDateKey } from '../calendarModel';
-import { ALL_PLANNER_HOURS, movedEndTime, timeMinutes, visiblePlannerHours, type PlanRequest, type TimedItem } from '../dayPlanner';
+import { movedEndTime, timeMinutes, visiblePlannerHours, type PlanRequest } from '../dayPlanner';
 import { BoardEventHandle, type EventToQuadrant } from './BoardEventHandle';
 import { AgendaDeleteConfirmation } from './AgendaDeleteConfirmation';
 import './dayPlanner.css';
@@ -14,6 +14,8 @@ interface Props {
   onPlaceEvent?: EventToQuadrant;
   agenda: AgendaData;
   hours: number[];
+  extraHours?: number[];
+  onExpandHours: (expand: boolean) => void;
   renderMemo: (hour: number, events: ReactNode) => ReactNode;
   onUpdateText?: (id: string, text: string) => void;
   onPlan: (request: PlanRequest) => Promise<void>;
@@ -29,9 +31,9 @@ const hourTime = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 const eventTime = (event: { startTime?: string; endTime?: string; deadline?: boolean }) => !event.startTime ? '待安排' :
   event.deadline ? `${event.startTime} 截止` : event.endTime ? `${event.startTime}—${event.endTime < event.startTime ? '次日 ' : ''}${event.endTime}` : `${event.startTime} 开始`;
 
-export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMemo, onUpdateText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
-  const [showAll, setShowAll] = useState(false);
+export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, extraHours, onExpandHours, renderMemo, onUpdateText, onPlan, onComplete, onCreateTask, onDelete, onEdit }: Props) {
   const [now, setNow] = useState(() => new Date());
+  const [editingMemoHour, setEditingMemoHour] = useState<number>();
   const [proposal, setProposal] = useState<Proposal>();
   const [selected, setSelected] = useState<string>();
   const [eventText, setEventText] = useState('');
@@ -49,7 +51,6 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
   const occurrences = agendaForDate(agenda, date);
   const continued = overnightAgendaForDate(agenda, date);
   const eventsByHour = new Map<number, AgendaOccurrence[]>();
-  const timed: TimedItem[] = [];
   for (const event of [...continued, ...occurrences]) {
     if (!event.startTime) continue;
     const continuation = event.occurrenceDate !== date;
@@ -57,13 +58,15 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
     const group = eventsByHour.get(hour) ?? [];
     group.push(event);
     eventsByHour.set(hour, group);
-    timed.push({ id: event.id, startTime: event.startTime, endTime: event.endTime, deadline: event.deadline,
-      dayOffset: continuation ? -1 : 0 });
   }
   const preview = proposal?.date === date && Number.isFinite(timeMinutes(proposal.startTime)) &&
     (!proposal.endTime || Number.isFinite(timeMinutes(proposal.endTime)) && proposal.endTime !== proposal.startTime) ? proposal : undefined;
-  if (preview) timed.push({ ...preview, id: 'planning-preview' });
-  const visibleHours = visiblePlannerHours(showAll ? ALL_PLANNER_HOURS : hours, timed);
+  const previewHour = preview ? Number(preview.startTime.slice(0, 2)) : undefined;
+  const visibleHours = visiblePlannerHours([
+    ...hours, ...(extraHours ?? []), ...eventsByHour.keys(),
+    ...(previewHour === undefined ? [] : [previewHour]),
+    ...(editingMemoHour === undefined ? [] : [editingMemoHour]),
+  ], []);
 
   const propose = (id: string, hour?: number, trigger?: HTMLButtonElement) => {
     if (pending.current) return;
@@ -159,10 +162,11 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
   return <section className="day-planner" aria-label="规划这一天" tabIndex={-1} ref={root} data-planner-date={date}>
     <header className="planner-heading"><h3>按小时安排</h3><div className="planner-toolbar">
       {date === today && <button type="button" onClick={() => {
-        setShowAll(true);
+        onExpandHours(true);
         requestAnimationFrame(() => root.current?.querySelector(`[data-planner-hour="${now.getHours()}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
       }}>定位现在</button>}
-      {new Set(hours).size < 24 && <button type="button" aria-pressed={showAll} onClick={() => setShowAll(value => !value)}>{showAll ? '收起其余小时' : '显示其余小时'}</button>}
+      {(extraHours || visibleHours.length < 24) && <button type="button" className="planner-toggle-hours"
+        aria-pressed={Boolean(extraHours)} onClick={() => onExpandHours(!extraHours)}>{extraHours ? '收起空小时' : '显示其余小时'}</button>}
     </div></header>
     {proposal && <form className="planner-proposal" aria-label="待确认时间安排" onSubmit={event => { event.preventDefault(); void confirm(); }}>
       <div className="planner-proposal-heading"><strong>{proposal.title}</strong><span>未保存</span></div>
@@ -184,11 +188,13 @@ export function DayPlanner({ date, today, onPlaceEvent, agenda, hours, renderMem
     {notice && <p className="planner-notice" role="status">{notice}</p>}
     <div className="planner-time-grid">
       {visibleHours.map(hour => <div className="planner-hour-row" key={hour} data-planner-hour={hour}
+        onFocusCapture={event => { if (event.target.classList.contains('memo-text')) setEditingMemoHour(hour); }}
+        onBlurCapture={event => { if (event.target.classList.contains('memo-text')) setEditingMemoHour(undefined); }}
         onDragOverCapture={allowDrop} onDropCapture={event => drop(event, hour)}>
         {renderMemo(hour, <>
           {date === today && hour === now.getHours() && <span className="planner-now">现在 {hourTime(hour).slice(0, 3)}{String(now.getMinutes()).padStart(2, '0')}</span>}
           {eventsByHour.get(hour)?.map(renderEvent)}
-          {preview && hour === Number(preview.startTime.slice(0, 2)) &&
+          {preview && hour === previewHour &&
             <p className="planner-time-preview" data-preview="true">未保存 · {eventTime(preview)} · {preview.title}</p>}
         </>)}
       </div>)}

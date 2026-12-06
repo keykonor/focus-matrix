@@ -1,5 +1,5 @@
 import { isDateKey } from './calendarModel';
-import { memoPeriods } from './types';
+import { memoPeriods, type MemoPeriod } from './types';
 
 export interface MemoSchedule {
   mode: 'periods' | 'hourly';
@@ -11,6 +11,11 @@ export interface MemoSchedule {
 export type DailyMemoSchedules = Record<string, MemoSchedule>;
 export const memoHours = Array.from({ length: 24 }, (_, hour) => hour);
 export const defaultMemoSchedule: MemoSchedule = { mode: 'periods', hours: memoHours, notes: {} };
+export const memoPeriodBounds: Record<MemoPeriod, { start: number; end: number }> = {
+  morning: { start: 0, end: 12 * 60 },
+  afternoon: { start: 12 * 60, end: 18 * 60 },
+  evening: { start: 18 * 60, end: 24 * 60 },
+};
 
 export function hourLabel(hour: number): string {
   return `${String(hour).padStart(2, '0')}:00`;

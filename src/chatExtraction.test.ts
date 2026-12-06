@@ -1,6 +1,6 @@
 import { splitScheduleText, mergeSchedulePreviews } from './scheduleText';
 import { describe, expect, it } from 'vitest';
-import { buildChatExtractionInput, previewChatEvents } from './chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
@@ -41,6 +41,47 @@ describe('local model chat extraction', () => {
     const text = '【截图 1】\n' + election.split('\n').slice(0, 4).join('\n') + '\n【截图 2】\n晚宴：18:00，地点：日日鲜酒楼';
     const [entry] = previewChatEvents(JSON.stringify({events: [electionEvent]}), text, '2026-11-16');
     expect(entry?.date).toBeUndefined();
+  });
+
+  it('applies an explicit screenshot agenda date to its own rows without guessing an all-day start time', () => {
+    const source = '【截图 1】\n2026年12月12日\n早餐（酒店一楼）\n全天 嘉宾签到\n上午: 9:00-12:00 游览\n中午: 12:00 简餐\n15:15-21:30 商会会议\n【截图 2】\n9:00-11:00 另行讨论';
+    const events = [
+      { kind:'event', title:'早餐', source:'早餐（酒店一楼）' },
+      { kind:'event', title:'嘉宾签到', source:'嘉宾签到' },
+      { kind:'event', title:'游览', time:'09:00', end:'12:00', source:'上午: 9:00-12:00 游览' },
+      { kind:'event', title:'简餐', time:'12:00', source:'中午: 12:00 简餐' },
+      { kind:'event', title:'商会会议', time:'15:15', end:'21:30', source:'15:15-21:30 商会会议' },
+      { kind:'event', title:'另行讨论', time:'09:00', end:'11:00', source:'9:00-11:00 另行讨论' },
+    ];
+    const rows = previewChatEvents(JSON.stringify({ events }),source,'2026-12-06');
+    expect(rows).toMatchObject([
+      { date:'2026-12-12', period:'morning', hour:undefined },
+      { date:'2026-12-12', allDay:true, period:undefined, hour:undefined },
+      { date:'2026-12-12', hour:9, minute:0, endTime:'12:00' },
+      { date:'2026-12-12', hour:12, minute:0 },
+      { date:'2026-12-12', hour:15, minute:15, endTime:'21:30' },
+      { date:undefined, hour:9, minute:0, endTime:'11:00' },
+    ]);
+  });
+
+  it('uses the matching timetable row when the model merges breakfast and all-day attendance', () => {
+    const source = '【截图 1】\n2026年12月12日\n早餐（绿叶食堂）\n全天 活动报到。\n上午: 9:00-12:00 参观校园\n15:15-21:30 学术交流会';
+    const events = [{ kind:'event', title:'全天活动报到', source:'2026年12月12日\n早餐（绿叶食堂）\n全天 活动报到。',
+      time:'09:00', location:'绿叶食堂' }];
+    const entries = previewChatEvents(JSON.stringify({ events }), source, '2026-12-06');
+    expect(entries).toHaveLength(2);
+    expect(entries).toContainEqual(expect.objectContaining({ date:'2026-12-12', text:'全天活动报到',
+      allDay:true, hour:undefined, period:undefined, sourceText:'2026年12月12日\n全天 活动报到' }));
+    expect(entries).toContainEqual(expect.objectContaining({ date:'2026-12-12', text:'早餐(绿叶食堂)', period:'morning' }));
+  });
+
+  it('cleans OCR artifacts around dates and clocks without changing middle dots in names', () => {
+    const source = '2026 年 .12. 月 "12 日。\n上 午：9:00-12:00 团 队 活 动↵\n中 午：12: 00……… 简 餐\n， "15: 15-21: 30… 王·明 主 办';
+    expect(normalizeScreenshotText(source))
+      .toBe('2026年12月12日\n上午:9:00-12:00 团队活动\n中午:12:00 简餐\n15:15-21:30 王·明主办');
+    const deadline = '【截图 1】\n' + normalizeScreenshotText('初 稿 ddl 11 月 16 日 晚 十 二 点');
+    expect(previewChatEvents('{"events":[]}',deadline,'2026-12-06')[0])
+      .toMatchObject({ date:'2026-11-17', hour:0, minute:0 });
   });
 
   it('uses an explicit next-day marker and keeps each named session independent', () => {

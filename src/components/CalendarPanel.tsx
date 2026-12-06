@@ -54,6 +54,7 @@ export function CalendarPanel({
     setJump({ ...placed, field: '' });
   }, [placed]);
   const [editingSchedule, setEditingSchedule] = useState<{ date: string; hours: number[] }>();
+  const [expandedHours, setExpandedHours] = useState<{ date: string; hours: number[] }>();
   const previousToday = useRef(today);
   useEffect(() => {
     const previous = previousToday.current;
@@ -66,14 +67,15 @@ export function CalendarPanel({
     }
   }, [today, selectedDate]);
   const selectDate = (date: string) => {
-    setJump(undefined); setEditingSchedule(undefined); setSelectedDate(date); setMonth(date.slice(0, 7));
+    setJump(undefined); setEditingSchedule(undefined); setExpandedHours(undefined); setSelectedDate(date); setMonth(date.slice(0, 7));
   };
   const selected = dateFromKey(selectedDate);
   const schedule = schedules?.[selectedDate] ?? defaultMemoSchedule;
   const mode = jump?.date === selectedDate ? jump.mode : schedule.mode;
   const draft = mode === 'hourly' && editingSchedule?.date === selectedDate ? editingSchedule : undefined;
+  const extraHours = expandedHours?.date === selectedDate ? expandedHours.hours : undefined;
   const switchMode = (next: MemoSchedule['mode']) => {
-    setJump(undefined); setEditingSchedule(undefined);
+    setJump(undefined); setEditingSchedule(undefined); setExpandedHours(undefined);
     if (schedule.mode !== next) onScheduleChange(selectedDate, current => ({ ...current, mode: next }));
   };
   const jumpTo = (nextMode: MemoSchedule['mode'], field: string) => {
@@ -187,6 +189,7 @@ export function CalendarPanel({
           <button type="button" onClick={() => setEditingSchedule(undefined)}>取消</button>
           <button type="button" className="memo-schedule-apply" disabled={!draft.hours.length} onClick={() => {
             onScheduleChange(selectedDate, current => ({ ...current, hours: draft.hours }));
+            setExpandedHours({ date: selectedDate, hours: draft.hours });
             setEditingSchedule(undefined);
           }}>应用</button>
         </div>
@@ -195,7 +198,8 @@ export function CalendarPanel({
         occupiedPeriods={occupiedPeriods} occupiedHours={occupiedHours} editEventId={editEventId} onEditConsumed={() => setEditEventId(undefined)}
         renderPeriod={renderPeriod} onJump={jumpTo}
         onChange={onAgendaChange} onCreateTask={onCreateAgendaTask} />}
-      {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda} hours={[...schedule.hours, ...occupiedHours]} onUpdateText={onUpdateAgendaText}
+      {mode === 'hourly' && <DayPlanner onPlaceEvent={onPlaceEvent} key={selectedDate} date={selectedDate} today={today} agenda={agenda}
+        hours={occupiedHours} extraHours={extraHours} onExpandHours={expand => setExpandedHours(expand ? { date: selectedDate, hours: memoHours } : undefined)} onUpdateText={onUpdateAgendaText}
         onPlan={onPlan ?? (async () => { throw Error('暂时无法安排，请稍后重试。'); })}
         onComplete={(id, completed) => {
           const occursToday = agendaForDate(agenda, selectedDate).some(event => event.id === id);

@@ -576,6 +576,7 @@ try {
     };
     const apply = () => evaluate("document.querySelector('.memo-schedule-apply').click()");
     await chooseMode('hourly');
+    await evaluate("document.querySelector('.planner-toggle-hours').click()");
     await wait("document.querySelectorAll('.memo-hour-9').length === 1");
     assert.equal(await evaluate("document.querySelectorAll('.memo-section[class*=\"memo-hour-\"]').length"), 24);
     await evaluate(`(() => {

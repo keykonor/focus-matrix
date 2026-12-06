@@ -168,8 +168,12 @@ try {
   const switchCalendar = mode => click(`[data-calendar-mode=${mode}]`);
   await switchCalendar('hourly');
   await wait("document.querySelector('.day-planner')");
+  assert.equal(await evaluate("document.querySelectorAll('[data-planner-hour]').length"),0,'an empty day does not render empty hours');
+  await click('.planner-toggle-hours');
   await type('[data-period=hour-9]','原有小时备忘录');
   await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyMemoSchedules?.[${JSON.stringify(today)}]?.notes[9]==='原有小时备忘录'`);
+  await click('.planner-toggle-hours');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-planner-hour]')].map(row=>row.dataset.plannerHour)"),['9']);
   await key('k',75,2);
   await type('#capture-input','今天下午两点到三点讨论方案');
   await click('.capture-save');
@@ -309,12 +313,16 @@ try {
     await evaluate(`(()=>{const data=JSON.parse(sessionStorage.getItem('calendar-check-data'));
       const event={id:'overnight-regression',date:${JSON.stringify(yesterday)},period:'evening',startTime:'23:30',endTime:'01:00',text:'跨夜延续验收',completed:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
       data.agenda.events.push(event,
+        {...event,id:'split-range',date:${JSON.stringify(today)},period:'morning',startTime:'11:30',endTime:'18:45',text:'跨三段项目安排'},
         {...event,id:'timed-ddl',date:${JSON.stringify(today)},layout:'periods',startTime:'18:30',endTime:undefined,deadline:true,text:'截止验收'},
         {...event,id:'date-only-ddl',date:${JSON.stringify(deadlineOnly)},startTime:undefined,endTime:undefined,text:'报名（截止）'});
       sessionStorage.setItem('calendar-check-data',JSON.stringify(data));})()`);
     await send('Page.reload');
     await wait("document.querySelector('[data-event-id=overnight-regression]')");
     await wait("document.querySelector('[data-planner-hour=\"18\"] [data-event-id=timed-ddl]')");
+    assert.equal(await evaluate("document.querySelectorAll('[data-event-id=split-range]').length"),1);
+    assert.match(await evaluate("document.querySelector('[data-event-id=split-range] .planner-block-time').textContent"), /11:30[–—]18:45/);
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-planner-hour=\"12\"], [data-planner-hour=\"13\"], [data-planner-hour=\"17\"]'))"),false);
     const dots = date => evaluate(`[...document.querySelectorAll('.calendar-day[data-date="${date}"] [data-calendar-marker]')].map(dot => [dot.dataset.calendarMarker,getComputedStyle(dot).backgroundColor])`);
     const todayDots = await dots(today);
     assert.deepEqual(todayDots.map(([kind])=>kind),['task','deadline']);
@@ -327,6 +335,12 @@ try {
     await delay(900);
     assert.equal((await saved()).agenda.events.find(e=>e.id==='overnight-regression').completed,true);
     await switchCalendar('periods');
+    const slices = () => evaluate("[...document.querySelectorAll('[data-agenda-id=split-range]')].map(row=>[row.closest('[data-board-period]').dataset.boardPeriod,row.querySelector('.agenda-event-time').textContent])");
+    assert.deepEqual(await slices(),[['morning','11:30–12:00'],['afternoon','12:00–18:00'],['evening','18:00–18:45']]);
+    await click('[data-board-period=afternoon] [data-agenda-id=split-range] input[type=checkbox]');
+    await wait("[...document.querySelectorAll('[data-agenda-id=split-range] input[type=checkbox]')].every(box=>box.checked)");
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(item=>item.id==='split-range'&&item.completed)");
+    assert.deepEqual((await saved()).agenda.events.filter(item=>item.id==='split-range').map(({startTime,endTime})=>[startTime,endTime]),[['11:30','18:45']]);
     await wait("document.querySelector('[data-board-period=morning] [data-agenda-id=overnight-regression] input[type=checkbox]')?.checked");
     await wait("document.querySelector('[data-board-period=evening] [data-agenda-id=timed-ddl] .agenda-event-time')?.textContent.includes('18:30')");
     await send('Emulation.setDeviceMetricsOverride',{width:520,height:760,deviceScaleFactor:1,mobile:false});

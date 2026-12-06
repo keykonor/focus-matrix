@@ -4,7 +4,7 @@ import { expandScheduleLinks } from '../scheduleLinks';
 import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
-import { buildChatExtractionInput, previewChatEvents } from '../chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents } from '../chatExtraction';
 import { EMPTY_AGENDA, type AgendaData } from '../agenda';
 import { findImportConflicts, type ImportConflictRow } from '../importConflicts';
 import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
@@ -199,6 +199,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
       const signal = request.controller.signal;
       let source = await expandScheduleLinks(sourceText, signal);
       if (!current()) return;
+      let rawSource = source;
       const queued = imageQueue.current;
       if (queued.length) {
         const { readChatScreenshots } = await import('../chatOcr');
@@ -206,11 +207,13 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
           if (current()) setMessage('正在识别截图 ' + index + '/' + total + '…');
         }, signal);
         if (!current()) return;
-        source = [source.trim(), ...recognized.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
+        const withScreenshots = (texts: string[]) => [source.trim(), ...texts.map((value, index) => '【截图 ' + (index + 1) + '】\n' + value)]
           .filter(Boolean).join('\n\n');
+        rawSource = withScreenshots(recognized);
+        source = withScreenshots(recognized.map(normalizeScreenshotText));
       }
-      const sources: { name?: string; text: string }[] = source.trim() ? [{ text: source }] : [];
-      let characters = source.length;
+      const sources: { name?: string; text: string; original?: string }[] = source.trim() ? [{ text: source, original:rawSource }] : [];
+      let characters = rawSource.length;
       for (const file of documents) {
         setMessage('正在读取 ' + file.name + '…');
         try {
@@ -224,7 +227,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
         if (characters > scheduleTextLimit) break;
       }
       if (characters > scheduleTextLimit) throw Error('本批正文超过 48,000 字，请分批导入。');
-      setSourceSnapshot(sources.map(source => source.name ? '【文档 ' + source.name + '】\n' + source.text : source.text).join('\n\n'));
+      setSourceSnapshot(sources.map(source => source.name ? '【文档 ' + source.name + '】\n' + source.text : source.original ?? source.text).join('\n\n'));
       const chunks = sources.flatMap(source => splitScheduleText(source.text).map(text => ({ text, name: source.name })));
       const collected: ChatPreview[] = [];
       const usedModels = new Set<string>();
@@ -263,8 +266,8 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
       if (!entries.length && failed) throw lastError;
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
         quadrant: seed?.source && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
-        date: entry.date ?? reference, period: entry.period ?? 'afternoon',
-        suggestedDate: !entry.date, suggestedPeriod: !entry.period,
+        date: entry.date ?? reference, period: entry.period ?? (entry.allDay ? undefined : 'afternoon'),
+        suggestedDate: !entry.date, suggestedPeriod: !entry.period && !entry.allDay,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
       setMessage(entries.length ? `已提取 ${entries.length} 条事项，等待确认。` +
@@ -588,7 +591,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
             <input type="text" aria-label={'第 ' + (index + 1) + ' 条内容'} value={entry.text} maxLength={12000}
               onChange={event => patch(entry.id, { text: event.target.value })} />
           </div>
-          <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || '待补时段'} · {destination}</p>
+          <p className="chat-preview-meta">{entry.deadline ? '截止日期 ' : ''}{entry.date || '待补日期'} · {time || (entry.allDay ? '全天，待选时段' : '待补时段')} · {destination}</p>
           {conflict && <>
             <ConflictTable title="时间重叠" rows={conflict.overlaps} confirmed />
             <ConflictTable title="同一时段待核对" rows={conflict.needsReview} />

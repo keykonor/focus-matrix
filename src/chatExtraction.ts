@@ -3,6 +3,17 @@ import { chatPeriodForHour, chatTimeLabel, type ChatPreview } from './chatImport
 
 const weekdays = '日一二三四五六';
 
+export function normalizeScreenshotText(source: string): string {
+  return source.normalize('NFKC').split(/\r?\n/).map(line => line
+    .replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu, '')
+    .replace(/^\s*(\d{4})[ \t·•."“”]*年[ \t·•."“”]*(\d{1,2})[ \t·•."“”]*月[ \t·•."“”]*(\d{1,2})[ \t·•."“”]*[日号][ \t·•."“”。↵]*$/, '$1年$2月$3日')
+    .replace(/(?<!\d)(\d{1,2})[ \t]*:[ \t·•.]*(\d{2})(?!\d)/g, '$1:$2')
+    .replace(/^[ \t,，"“”·•.]+(?=\d{1,2}:\d{2})/, '')
+    .replace(/(^全天|\d:\d{2})[ \t]*[·•.]{2,}[ \t]*/g, '$1 ')
+    .replace(/[ \t]*↵[ \t]*$/, '')
+    .trim()).join('\n');
+}
+
 export function buildChatExtractionInput(text: string, reference: string): string {
   if (!isDateKey(reference)) throw Error('参考日期无效，请返回日历重新选择。');
   if (!text.trim()) throw Error('没有读到聊天文字。');
@@ -145,34 +156,59 @@ function dateEvidence(source: string, reference?: string): string | undefined {
   return offsetDate(base, target - current + week * 7);
 }
 
+type ScreenshotAgenda = { date: string; heading: string };
+const agendaBreakfast = /^早餐(?:$|[\s(〈:])/;
+const agendaAllDay = /^全天[\s:]*\S/;
+
 function sourceClauses(source: string, reference?: string) {
   let base = reference;
   let section = 0;
-  return source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
-    if (/^【截图 \d+】$/.test(line.trim())) { base = reference; section++; return []; }
+  let screenshot = false;
+  let heading: ScreenshotAgenda | undefined;
+  const clauses = source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
+    if (/^【截图 \d+】$/.test(line.trim())) {
+      base = reference;
+      screenshot = true;
+      heading = undefined;
+      section++;
+      return [];
+    }
     const trimmed = line.trim();
     const forwarded = trimmed.match(forwardedDateHeader);
     if (forwarded) {
       const key = forwarded[1] ?? forwarded[2];
       base = isDateKey(key) ? key : undefined;
+      heading = undefined;
       section++;
       return [];
     }
     if (unknownForwardedDate.test(trimmed)) {
       base = undefined;
+      heading = undefined;
       section++;
     }
     const header = trimmed.match(chatDateHeader) ?? trimmed.match(inlineChatTimestamp);
     if (header) {
       const key = [header[1], header[2].padStart(2, '0'), header[3].padStart(2, '0')].join('-');
       base = isDateKey(key) ? key : reference;
+      heading = screenshot && header[0] === trimmed && !/[\[\]:]/.test(trimmed) && base === key
+        ? { date:key, heading:trimmed }
+        : undefined;
       if (section && header[0] === trimmed && !trimmed.includes(':') && base === key) {
-        return [{ text: trimmed, base, section, times: new Set<string>() }];
+        return [{ text: trimmed, base, section, times: new Set<string>(), heading: undefined }];
       }
     }
     return trimmed.slice(header?.[0].length ?? 0).split(/[。！？；!?;]|[,，](?=\s*(?:明[天早晚]|今[天早晚]|后天|周[一二三四五六日天]|下周|\d{1,2}月))/)
-      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, times: sourceClockTimes(text) }));
+      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, times: sourceClockTimes(text), heading }));
   });
+  const timedRows = new Map<ScreenshotAgenda, number>();
+  for (const row of clauses) {
+    if (row.heading && row.times.size && /^(?:(?:早上|上午|中午|下午|傍晚|晚上)\s*:?\s*)?\d{1,2}\s*:\s*\d{2}(?!\d)/.test(row.text)) {
+      timedRows.set(row.heading, (timedRows.get(row.heading) ?? 0) + 1);
+    }
+  }
+  // A dated timetable has multiple time-led rows. A lone date may be a chat timestamp.
+  return clauses.map(row => ({ ...row, agenda: row.heading && (timedRows.get(row.heading) ?? 0) >= 2 ? row.heading : undefined }));
 }
 
 function inferPeriod(source: string) {
@@ -335,6 +371,7 @@ export function previewChatEvents(output: string, source: string, reference?: st
   const movePreparation = events.length === 2 && activity && formDeadline &&
     !taskDescription(formDeadline.preparation, 360) && /填表|填[写报].{0,12}表/.test(activityPreparation);
   const previews: ChatPreview[] = [];
+  const representedRows = new Set<(typeof clauses)[number]>();
   for (const event of events) {
     let title = taskDescription(event.title, 150);
     const location = field(event.location, 200);
@@ -362,11 +399,13 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const quotedClauses = quoted ? clauses.filter(clause =>
       compact(quoted).includes(compact(clause.text)) || compact(clause.text).includes(compact(quoted))) : [];
     const quotedBases = new Set(quotedClauses.map(clause => clause.base));
-    const evidence = oldQuote !== quoted && bound?.text ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : '');
-    const base = quoted && quotedBases.size === 1 ? [...quotedBases][0] : bound?.base;
+    const agendaRow = bound?.agenda ? bound : quotedClauses.length === 1 && quotedClauses[0].agenda ? quotedClauses[0] : undefined;
+    if (agendaRow) representedRows.add(agendaRow);
+    const evidence = agendaRow?.text ?? (oldQuote !== quoted && bound?.text ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : ''));
+    const base = agendaRow?.base ?? (quoted && quotedBases.size === 1 ? [...quotedBases][0] : bound?.base);
     // A screenshot often puts the title, date and time in separate rows.
     // Only borrow metadata across rows for a single extracted event in one section.
-    const nearby = events.length === 1 && new Set(clauses.map(clause => clause.section)).size === 1 ? clauses : [];
+    const nearby = !agendaRow && events.length === 1 && new Set(clauses.map(clause => clause.section)).size === 1 ? clauses : [];
     const nearbyDates = new Set(nearby.map(clause => dateEvidence(clause.text, clause.base)).filter(Boolean));
     const nearbyDate = nearbyDates.size === 1 ? [...nearbyDates][0] : undefined;
     const nearbyTimes = new Set(nearbyDates.size < 2 ? nearby.flatMap(clause => [...clause.times]) : []);
@@ -374,22 +413,41 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const range = writtenClockRange(evidence) ?? (nearbyRanges.length === 1 ? nearbyRanges[0] : undefined);
     const labeled = deadline ? labeledDeadline(evidence, base) : undefined;
     const evidenceTimes = sourceClockTimes(evidence);
-    const time = durationDeadline?.time ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
+    const allDay = !deadline && agendaAllDay.test(evidence);
+    const rowTime = agendaRow && !deadline ? range?.start ?? uniqueValue([...evidenceTimes]) : undefined;
+    const time = allDay ? undefined : durationDeadline?.time ?? rowTime ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
       (proposedTime ? (evidenceTimes.has(proposedTime) || nearbyTimes.has(proposedTime) ? proposedTime : undefined)
         : range?.start ?? uniqueValue([...evidenceTimes]) ?? uniqueValue([...nearbyTimes]));
-    const date = durationDeadline?.date ?? (labeled ? labeled.date : dateEvidence(evidence, base) ?? nearbyDate);
+    const explicitDate = labeled ? labeled.date : dateEvidence(evidence, base);
+    const mentionsDate = /\d{1,2}\s*[月日号]|明天|后天|今天|明早|明晚|今早|今晚|次日|翌日|(?:周|星期)[一二三四五六日天]/.test(evidence);
+    const inheritedAgenda = !mentionsDate ? agendaRow?.agenda : undefined;
+    const date = durationDeadline?.date ?? (labeled ? labeled.date : explicitDate ?? inheritedAgenda?.date ?? nearbyDate);
     const notice = !date && !deadline && time && events.length === 1 && nearbyDates.size === 0
       ? structuredNoticeDate(source, title, time) : undefined;
-    const proposedEnd = clock(event.end) ?? (range?.start === time ? range?.end : undefined);
+    const rangeEnd = range?.start === time ? range?.end : undefined;
+    const proposedEnd = (agendaRow ? rangeEnd : undefined) ?? clock(event.end) ?? rangeEnd;
     const endTime = time && !deadline && proposedEnd && proposedEnd > time &&
       (evidenceTimes.has(proposedEnd) || nearbyTimes.has(proposedEnd)) ? proposedEnd : undefined;
     const hour = time === undefined ? undefined : Number(time.slice(0, 2));
-    const period = hour === undefined ? labeled?.period ?? inferPeriod(evidence) ?? uniqueValue(nearby.map(clause => inferPeriod(clause.text))) : chatPeriodForHour(hour);
-    const text = [title, location && '地点 ' + location, address && original.includes(compact(address)) && '地址 ' + address,
+    const mealPeriod = agendaRow && agendaBreakfast.test(evidence) ? 'morning' : undefined;
+    const period = hour !== undefined ? chatPeriodForHour(hour) : allDay ? undefined :
+      labeled?.period ?? inferPeriod(evidence) ?? mealPeriod ?? uniqueValue(nearby.map(clause => inferPeriod(clause.text)));
+    if (allDay && !title.startsWith('全天')) title = '全天' + title;
+    const locationEvidence = agendaRow ? compact(evidence) : original;
+    const text = [title, location && (!agendaRow || locationEvidence.includes(compact(location))) && '地点 ' + location,
+      address && locationEvidence.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
-    previews.push({ date: date ?? notice?.date, period, hour,
+    const agendaEvidence = inheritedAgenda && !explicitDate && evidence ? [inheritedAgenda.heading, evidence].join('\n') : undefined;
+    previews.push({ date: date ?? notice?.date, period, hour, ...(allDay ? { allDay:true } : {}),
       minute: time === undefined ? undefined : Number(time.slice(3)), endTime, deadline, text,
-      sourceText: (notice?.evidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence)) || undefined });
+      sourceText: (notice?.evidence ?? agendaEvidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence)) || undefined });
   }
-  return bindNoticeSchedule(source, reference, previews, events);
+  const recovered = clauses.flatMap((row): ChatPreview[] => {
+    if (!row.agenda || representedRows.has(row) || row.times.size) return [];
+    const allDay = agendaAllDay.test(row.text);
+    if (!allDay && !agendaBreakfast.test(row.text)) return [];
+    return [{ date:row.agenda.date, ...(allDay ? { allDay:true } : { period:'morning' }),
+      deadline:false, text:row.text, sourceText:[row.agenda.heading, row.text].join('\n') }];
+  });
+  return [...bindNoticeSchedule(source, reference, previews, events), ...recovered].slice(0, 24);
 }

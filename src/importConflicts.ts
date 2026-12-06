@@ -1,6 +1,6 @@
 import { agendaForDate, agendaSpansOverlap, agendaTimeSpan, isAgendaDeadline, type AgendaData, type CalendarEvent } from './agenda';
 import type { ChatEntry } from './chatImport';
-import { hourLabel, memoHours, type DailyMemoSchedules } from './memoSchedule';
+import { hourLabel, memoHours, memoPeriodBounds, type DailyMemoSchedules } from './memoSchedule';
 import { memoPeriods, type DailyMemos, type MemoPeriod } from './types';
 
 export interface ImportConflictRow {
@@ -14,11 +14,7 @@ interface ImportConflicts { overlaps: ImportConflictRow[]; needsReview: ImportCo
 interface Slot { row: ImportConflictRow; start: number; end: number; exact: boolean }
 
 const dayMinutes = 1440;
-const periodWindows = {
-  morning: { time: '早上', start: 0, end: 720 },
-  afternoon: { time: '下午', start: 720, end: 1080 },
-  evening: { time: '晚上', start: 1080, end: dayMinutes },
-} satisfies Record<MemoPeriod, { time: string; start: number; end: number }>;
+const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 
 function slot(date: string, time: string, text: string, source: ImportConflictRow['source'], start: number, end: number, exact = false): Slot {
   const midnight = Date.parse(date) / 60_000;
@@ -33,8 +29,8 @@ function eventSlot(event: Pick<CalendarEvent, 'date' | 'text' | 'period' | 'star
     const time = endTime ? `${startTime}–${endTime < startTime ? '次日 ' : ''}${endTime}` : startTime;
     return slot(date, time, text, source, range.start, range.end, true);
   }
-  const window = periodWindows[period];
-  return slot(date, window.time, text, source, window.start, window.end);
+  const { start, end } = memoPeriodBounds[period];
+  return slot(date, periodLabels[period], text, source, start, end);
 }
 
 export function findImportConflicts(agenda: AgendaData, selected: ReadonlyMap<number, ChatEntry>, memos: DailyMemos, schedules?: DailyMemoSchedules) {
@@ -58,8 +54,8 @@ export function findImportConflicts(agenda: AgendaData, selected: ReadonlyMap<nu
     for (const period of memoPeriods) {
       const text = memos[date]?.[period]?.trim();
       if (!text) continue;
-      const { time, start, end } = periodWindows[period];
-      calendarSlots.push(slot(date, time, text, 'memo', start, end));
+      const { start, end } = memoPeriodBounds[period];
+      calendarSlots.push(slot(date, periodLabels[period], text, 'memo', start, end));
     }
     for (const hour of memoHours) {
       const text = schedules?.[date]?.notes[hour]?.trim();

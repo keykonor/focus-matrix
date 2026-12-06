@@ -2,7 +2,6 @@ export interface PlanRequest { eventId?: string; taskId?: string; date: string; 
 export interface TimedItem { id: string; startTime: string; endTime?: string; deadline?: boolean; dayOffset?: number }
 export interface TimedLayout extends TimedItem { top: number; height: number; column: number; columns: number; point: boolean; endMinute?: number; continuesNextDay: boolean; continuesPreviousDay: boolean }
 export const PLANNER_HOUR_HEIGHT = 76;
-export const ALL_PLANNER_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 export function timeMinutes(time: string): number {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return NaN;

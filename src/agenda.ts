@@ -1,5 +1,6 @@
 import { isDateKey, localDateKey } from './calendarModel';
-import { chatEntryFingerprint, chatPeriodForHour, hasDeadlineMarker, type ChatEntry } from './chatImport';
+import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, hasDeadlineMarker, type ChatEntry } from './chatImport';
+import { memoPeriodBounds } from './memoSchedule';
 import type { MemoPeriod } from './types';
 
 export interface CalendarEvent {
@@ -210,6 +211,19 @@ export function agendaLayout(event: CalendarEvent) {
 
 export function agendaPeriod(event: Pick<CalendarEvent, 'startTime' | 'period'>): MemoPeriod {
   return event.startTime ? chatPeriodForHour(Number(event.startTime.slice(0, 2))) : event.period;
+}
+
+export function agendaPeriodSlices(event: Pick<CalendarEvent, 'period' | 'startTime' | 'endTime' | 'deadline'>, dayOffset: 0 | -1 = 0): { period: MemoPeriod; time?: string }[] {
+  const span = agendaTimeSpan(event);
+  if (!span || !event.endTime) return dayOffset === 0 ? [{ period: agendaPeriod(event) }] : [];
+  const offset = dayOffset * 1440;
+  const clock = (minute: number) => chatTimeLabel(Math.floor(minute / 60), minute % 60);
+  return periods.flatMap(period => {
+    const bounds = memoPeriodBounds[period];
+    const start = Math.max(bounds.start, span.start + offset);
+    const end = Math.min(bounds.end, span.end + offset);
+    return start < end ? [{ period, time: `${clock(start)}–${clock(end)}` }] : [];
+  });
 }
 
 export function isAgendaDeadline(event: Pick<CalendarEvent, 'deadline' | 'startTime' | 'text'>): boolean {

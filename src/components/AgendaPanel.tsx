@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
-import { agendaConflicts, agendaForDate, agendaPeriod, isAgendaDeadline, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
+import { agendaConflicts, agendaForDate, agendaPeriod, agendaPeriodSlices, isAgendaDeadline, overnightAgendaForDate, setAgendaCompletion, type AgendaData, type AgendaOccurrence, type CalendarEvent } from '../agenda';
 import { hourLabel } from '../memoSchedule';
 import { isDateKey } from '../calendarModel';
 import { findTaskLinks } from '../taskLinks';
@@ -64,6 +64,8 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
   const draftSource = draft ? agenda.events.find(event => event.id === draft.id) : undefined;
   const taskById = new Map(tasks.map(task => [task.id, task]));
   const untimed = occurrences.filter(event => !event.startTime);
+  const periodItems = mode === 'periods' ? [...continuations, ...occurrences].flatMap(event =>
+    agendaPeriodSlices(event, event.occurrenceDate === date ? 0 : -1).map(slice => ({ ...slice, event }))) : [];
   const periodSummary = memoPeriods.filter(period => occupiedPeriods.includes(period) || untimed.some(event => event.period === period));
 
   const hourlySummary = new Map(occupiedHours.map(hour => [hourLabel(hour), `hour-${hour}`]));
@@ -105,11 +107,11 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
     onChange({ ...agenda, events: agenda.events.map(item => item.id === id ? saved : item) });
   };
 
-  const renderOccurrence = (event: AgendaOccurrence) => {
+  const renderOccurrence = (event: AgendaOccurrence, slice?: { period: MemoPeriod; time?: string }) => {
     const task = event.taskId ? taskById.get(event.taskId) : undefined;
     const deadline = isAgendaDeadline(event);
-    const occurrenceKey = `${event.id}:${event.occurrenceDate}`;
-    const timeLabel = event.occurrenceDate !== date ? `00:00–${event.endTime} 昨日延续` :
+    const occurrenceKey = `${event.id}:${event.occurrenceDate}:${slice?.period ?? ''}`;
+    const timeLabel = slice?.time ? slice.time + (event.occurrenceDate !== date ? ' 昨日延续' : '') :
       agendaTimeLabel(event) || (deadline ? '截止' : mode === 'hourly' ? periodNames[event.period] : '');
     return <li className="agenda-item" data-agenda-id={event.id} key={occurrenceKey}>
       {onPlaceEvent && <BoardEventHandle id={event.id} onMove={onPlaceEvent} />}
@@ -200,12 +202,13 @@ export function AgendaPanel({ date, onPlaceEvent, mode, agenda, tasks, occupiedP
     {!hasSummary && !draft && <p className="agenda-empty">当天暂无日程</p>}
   </section>
     {mode === 'hourly' && untimed.length > 0 && <section className="agenda-unscheduled" aria-label="待定时间">
-      <h3>待定时间</h3><ul className="agenda-list">{untimed.map(renderOccurrence)}</ul>
+      <h3>待定时间</h3><ul className="agenda-list">{untimed.map(event => renderOccurrence(event))}</ul>
     </section>}
     {mode === 'periods' && memoPeriods.map(period => {
-      const sameDay = occurrences.filter(event => agendaPeriod(event) === period);
-      const events = period === 'morning' ? [...continuations, ...sameDay] : sameDay;
-      return renderPeriod(period, events.length > 0 && <ul className="agenda-list" aria-label={`${periodNames[period]}日程`}>{events.map(renderOccurrence)}</ul>);
+      const items = periodItems.filter(item => item.period === period);
+      return renderPeriod(period, items.length > 0 && <ul className="agenda-list" aria-label={`${periodNames[period]}日程`}>
+        {items.map(({ event, ...slice }) => renderOccurrence(event, slice))}
+      </ul>);
     })}
   </>;
 }

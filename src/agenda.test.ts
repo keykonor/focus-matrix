@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agendaConflicts, agendaForDate, agendaDayMarkers, agendaPeriod, dueReminders, EMPTY_AGENDA, importAgendaEntries, parseAgenda, setAgendaCompletion, undoAgendaImport } from './agenda';
+import { agendaConflicts, agendaForDate, agendaDayMarkers, agendaPeriod, agendaPeriodSlices, dueReminders, EMPTY_AGENDA, importAgendaEntries, parseAgenda, setAgendaCompletion, undoAgendaImport } from './agenda';
 
 const date = '2028-02-29';
 const now = '2028-02-29T00:00:00.000Z';
@@ -15,6 +15,26 @@ describe('agenda', () => {
     expect(agendaPeriod({ startTime: '12:00', period: 'morning' })).toBe('afternoon');
     expect(agendaPeriod({ startTime: '18:00', period: 'afternoon' })).toBe('evening');
     expect(agendaPeriod({ period: 'evening' })).toBe('evening');
+  });
+
+  it('projects the actual times onto each overlapping period and omits empty boundary slices', () => {
+    expect(agendaPeriodSlices({ ...timed, startTime: '11:30', endTime: '18:45' })).toEqual([
+      { period: 'morning', time: '11:30–12:00' },
+      { period: 'afternoon', time: '12:00–18:00' },
+      { period: 'evening', time: '18:00–18:45' },
+    ]);
+    expect(agendaPeriodSlices({ ...timed, startTime: '11:30', endTime: '12:00' })).toEqual([{ period: 'morning', time: '11:30–12:00' }]);
+    expect(agendaPeriodSlices({ period: 'afternoon' })).toEqual([{ period: 'afternoon' }]);
+    expect(agendaPeriodSlices({ period: 'morning', startTime: '18:00', deadline: true })).toEqual([{ period: 'evening' }]);
+  });
+
+  it('splits a cross-midnight appointment between its two dates without extending its times', () => {
+    const overnight = { ...timed, startTime: '23:30', endTime: '12:15' };
+    expect(agendaPeriodSlices(overnight)).toEqual([{ period: 'evening', time: '23:30–24:00' }]);
+    expect(agendaPeriodSlices(overnight, -1)).toEqual([
+      { period: 'morning', time: '00:00–12:00' }, { period: 'afternoon', time: '12:00–12:15' },
+    ]);
+    expect(agendaPeriodSlices({ ...overnight, endTime: '00:00' }, -1)).toEqual([]);
   });
 
   it('combines independent calendar markers including old date-only deadlines and overnight work', () => {
