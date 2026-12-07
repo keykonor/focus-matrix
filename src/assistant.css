@@ -25,6 +25,7 @@
 .split-view .assistant-columns .calendar-days { gap: 2px; }
 .split-view .calendar-month-header { margin-bottom: 5px; }
 .split-view .calendar-day { height: 26px; }
+.split-view .with-month-preview .calendar-sidebar { max-width: 640px; }
 .split-view .diary-section { margin-top: 6px; }
 .split-view .diary-narrow-toggle { display: inline-block; margin-inline-start: auto; padding: 4px 8px; border: 1px solid var(--rule); border-radius: 4px; background: transparent; color: inherit; font-size: 12px; }
 .split-view .diary-section:not(.is-expanded) .diary-text { display: none; }

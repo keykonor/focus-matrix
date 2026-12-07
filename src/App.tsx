@@ -63,6 +63,7 @@ export default function App() {
   const readerReturn = useRef<'today' | 'plan' | 'report'>('today');
   const [fullscreen, setFullscreen] = useState(false);
   const splitView = wideWindow || maximized || fullscreen;
+  const monthPreview = maximized || fullscreen;
   const showCalendarOnly = !splitView && calendarOnly;
   useEffect(() => {
     const width = window.matchMedia(wideWindowQuery);
@@ -718,7 +719,7 @@ export default function App() {
         const target = dateTargetAt(event.target instanceof Element ? event.target : null);
         if (target) void onPlaceTask(id, target);
       }}>
-        <CalendarPanel today={today} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
+        <CalendarPanel today={today} monthPreview={monthPreview} onSelectedDateChange={setCaptureDate} onPlan={planDay} memos={dailyMemos} diaries={dailyDiaries}
           agenda={agenda} tasks={tasks} onAgendaChange={changeAgenda} onUpdateAgendaText={updateAgendaText} onCreateAgendaTask={createAgendaTask} onPromoteMemo={promoteMemo} onUndoMemoPromotion={undoPromotion}
           placed={placed} onPlaceEvent={splitView ? onPlaceEvent : undefined} schedules={dailyMemoSchedules} onScheduleChange={(date: string, update: (current: MemoSchedule) => MemoSchedule) => {
             if (canEdit()) setDailyMemoSchedules(current => ({ ...current, [date]: update(current?.[date] ?? defaultMemoSchedule) }));

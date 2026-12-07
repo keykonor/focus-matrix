@@ -694,6 +694,62 @@ try {
     await toggleFullscreen();
     await wait(`${matrix} && !${dates}`);
   });
+  await regression('Fullscreen month previews show real titles and period or clock labels', async () => {
+    const previous = await saved();
+    const date = today.slice(0, 7) + '-16';
+    const nextDate = today.slice(0, 7) + '-17';
+    const stamp = date + 'T00:00:00.000Z';
+    const event = (id, period, text, times = {}) => ({
+      id, date, period, text, completed: false, createdAt: stamp, updatedAt: stamp, ...times,
+    });
+    const seed = { ...previous, agenda: { events: [
+      event('preview-afternoon', 'afternoon', '联系供应商'),
+      event('preview-meeting', 'afternoon', '项目评审', { startTime: '14:00', endTime: '15:30' }),
+      event('preview-evening', 'evening', '写复盘'),
+      { ...event('preview-night', 'evening', '夜间值班', { startTime: '23:00', endTime: '01:00' }), date: nextDate },
+    ], batches: [], receipts: [] },
+    dailyMemos: { [nextDate]: { morning: '检查进度', afternoon: '', evening: '', updatedAt: stamp } },
+    dailyMemoSchedules: {} };
+    await evaluate(`sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(seed))})`);
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+      await send('Page.reload');
+      const day = `.calendar-day[data-date="${date}"]`;
+      await wait(`document.querySelector('${day}') && document.querySelector('.calendar-button')?.disabled===false`);
+      assert.equal(await evaluate("document.querySelectorAll('.calendar-day-preview').length"), 0);
+      const toggleFullscreen = () => click('.assistant-navigation button:last-child');
+      await toggleFullscreen();
+      await wait("document.querySelector('.assistant-navigation button:last-child').textContent==='退出全屏'");
+      const items = await evaluate(`[...document.querySelectorAll('${day} .calendar-day-preview')].map(item=>
+        [item.querySelector('.calendar-preview-time').textContent, item.querySelector('.calendar-preview-title').textContent])`);
+      assert.deepEqual(items, [['14:00–15:30', '项目评审'], ['下午', '联系供应…']]);
+      assert.equal(await evaluate(`[...document.querySelectorAll('${day} .calendar-day-preview')].at(-1).title`), '下午 联系供应商');
+      assert.equal(await evaluate(`document.querySelector('${day} .calendar-preview-more')?.textContent`), '+1 项');
+      assert.equal(await evaluate(`document.querySelector('.calendar-day[data-date="${nextDate}"] .calendar-day-preview:nth-last-child(1)').textContent`), '早上检查进度');
+      const continuation = today.slice(0, 7) + '-18';
+      assert.equal(await evaluate(`document.querySelector('.calendar-day[data-date="${continuation}"] .calendar-day-preview').textContent`), '00:00–01:00夜间值班');
+      assert.ok(await evaluate(`(() => {
+        const day = document.querySelector('${day}');
+        const number = day.firstElementChild.getBoundingClientRect();
+        const item = day.querySelector('.calendar-day-preview').getBoundingClientRect();
+        const panel = document.querySelector('.calendar-panel');
+        const matrix = document.querySelector('.matrix');
+        const emptyDay = document.querySelector('.calendar-day:not(:has(.calendar-day-preview))');
+        return item.top >= number.bottom && panel.scrollWidth <= panel.clientWidth + 1 &&
+          matrix.offsetWidth >= panel.offsetWidth && emptyDay.offsetHeight <= 30;
+      })()`));
+      await screenshot('fullscreen-calendar-month-preview');
+      await click(day);
+      await wait(`document.querySelector('.daily-memos').dataset.selectedDate==='${date}' && document.querySelector('[data-agenda-id=preview-evening]')`);
+      await toggleFullscreen();
+      await wait("document.querySelector('.assistant-navigation button:last-child').textContent==='全屏'");
+      assert.equal(await evaluate("document.querySelectorAll('.calendar-day-preview').length"), 0);
+      await evaluate("sessionStorage.setItem('window-check-maximized','1');window.dispatchEvent(new Event('resize'))");
+      await wait(`document.querySelector('${day} .calendar-day-preview')`);
+    } finally {
+      await evaluate(`sessionStorage.removeItem('window-check-fullscreen'); sessionStorage.removeItem('window-check-maximized'); sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(previous))})`);
+    }
+  });
   await regression('Split home, bidirectional pointer drag, reader back and report round trip', async () => {
     const issue = { publicationId:'board-fixture', date:today, edition:1,
       text:'# 测试刊期\n\n## 评审事项\n\n评审会在 K317，今天下午三点核对整合流程。' };

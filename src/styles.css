@@ -313,6 +313,41 @@ button { cursor: pointer; }
 .calendar-panel [data-calendar-marker='deadline'] { background: #8b56bd; }
 .calendar-day.is-selected [data-calendar-marker='task'] { background: #83c4ff; }
 .calendar-day.is-selected [data-calendar-marker='deadline'] { background: #deb2ff; }
+.calendar-panel.with-month-preview .calendar-day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  min-height: 28px;
+  height: auto;
+  padding: 3px;
+  border-color: color-mix(in srgb, currentColor 13%, transparent);
+  text-align: start;
+}
+.with-month-preview .calendar-day > span:first-child { line-height: 16px; font-weight: 600; }
+.with-month-preview .calendar-day.is-today { border-color: #8cb59b; }
+.with-month-preview .calendar-day.is-selected { border-color: #286247; background: #e1efe5; color: #234f39; }
+.with-month-preview .calendar-day-markers { inset: 7px 4px auto auto; }
+.with-month-preview .outside-month .calendar-day-preview { opacity: .78; }
+.calendar-day-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 3px;
+  min-width: 0;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: #e8f0fa;
+  color: #2d4f76;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.calendar-day-preview[data-deadline] { background: #f1e8f8; color: #644481; }
+.calendar-day-preview[data-completed] .calendar-preview-title { opacity: .68; text-decoration: line-through; }
+.calendar-preview-time { max-width: 100%; overflow-wrap: anywhere; font-size: 10px; font-variant-numeric: tabular-nums; }
+.calendar-preview-title { flex: 1; min-width: min(34px, 100%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.calendar-preview-more { color: #456d53; font-size: 10px; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 11px; color: #527464; font-size: 11px; }
 .calendar-legend span { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
 .calendar-view-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 3px; padding: 2px; border-radius: 7px; background: #e4eee4; }

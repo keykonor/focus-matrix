@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { dateFromKey, hasMemo, monthDays, shiftMonth } from '../calendarModel';
-import { memoPeriods, type DailyMemos, type MemoPeriod, type Task } from '../types';
-import { setAgendaCompletion, agendaDayMarkers, agendaForDate, EMPTY_AGENDA, type AgendaData } from '../agenda';
+import { memoPeriods, type DailyMemo, type DailyMemos, type MemoPeriod, type Task } from '../types';
+import { setAgendaCompletion, agendaDayMarkers, agendaForDate, agendaTimeLabel, isAgendaDeadline, overnightAgendaForDate, EMPTY_AGENDA, type AgendaData } from '../agenda';
 import { chatPeriodForHour } from '../chatImport';
 import { defaultMemoSchedule, hourLabel, memoHours, type DailyMemoSchedules, type MemoSchedule } from '../memoSchedule';
 import { MemoField } from './MemoField';
@@ -9,13 +9,49 @@ import { DayPlanner, type PlanRequest } from './DayPlanner';
 import type { EventToQuadrant } from './BoardEventHandle';
 import { AgendaPanel } from './AgendaPanel';
 import type { MemoPromotionRequest } from '../captureCommit';
+import { visibleTaskText } from '../taskImages';
 
 const periodNames: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+const monthPreviewLimit = 2;
+
+function previewTitle(text: string): string {
+  const characters = [...text.replace(/\s+/g, ' ')];
+  return characters.length > 4 ? `${characters.slice(0, 4).join('')}…` : text;
+}
+
+interface DayPreviewItem {
+  key: string;
+  time: string;
+  text: string;
+  deadline?: boolean;
+  completed?: boolean;
+}
+
+function dayPreview(agenda: AgendaData, date: string, memo?: DailyMemo, schedule?: MemoSchedule): DayPreviewItem[] {
+  const entries = [...overnightAgendaForDate(agenda, date), ...agendaForDate(agenda, date)].map(event => ({
+    key: `${event.id}:${event.occurrenceDate}`,
+    time: event.occurrenceDate !== date ? `00:00–${event.endTime}` :
+      agendaTimeLabel(event) || (isAgendaDeadline(event) ? '截止' : periodNames[event.period]),
+    text: visibleTaskText(event.text).trim() || '附件事项',
+    deadline: isAgendaDeadline(event),
+    completed: event.isCompleted,
+  }));
+  const periods = memoPeriods.flatMap(period => {
+    const text = memo?.[period].trim();
+    return text ? [{ key: period, time: periodNames[period], text }] : [];
+  });
+  const hours = memoHours.flatMap(hour => {
+    const text = schedule?.notes[hour]?.trim();
+    return text ? [{ key: `hour-${hour}`, time: hourLabel(hour), text }] : [];
+  });
+  return [...entries, ...periods, ...hours];
+}
 
 interface Props {
   today: string;
+  monthPreview?: boolean;
   onPlaceEvent?: EventToQuadrant;
   placed?: { date: string; mode: MemoSchedule['mode'] };
   onSelectedDateChange?: (date: string) => void;
@@ -37,7 +73,7 @@ interface Props {
 }
 
 export function CalendarPanel({
-  today, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
+  today, monthPreview, onPlaceEvent, placed, onSelectedDateChange, onPlan, memos, diaries, schedules, onDiaryChange, onChange, onScheduleChange,
   agenda = EMPTY_AGENDA, tasks = [], onAgendaChange, onUpdateAgendaText, onCreateAgendaTask, onPromoteMemo, onUndoMemoPromotion, importOpen,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState(today);
@@ -153,7 +189,7 @@ export function CalendarPanel({
     </div>;
   };
   if (importOpen) return null;
-  return <main className="calendar-panel" aria-label="日期与每日备忘录">
+  return <main className={`calendar-panel${monthPreview ? ' with-month-preview' : ''}`} aria-label="日期与每日备忘录">
     <aside className="calendar-sidebar" aria-label="月历">
       <div className="calendar-month-header">
         <h2>{Number(month.slice(0, 4))}年{Number(month.slice(5))}月</h2>
@@ -166,15 +202,26 @@ export function CalendarPanel({
       <div className="calendar-days" aria-label="选择日期">
         {monthDays(month).map(date => {
           const { task, deadline } = agendaDayMarkers(agenda, date, hasPlanNotes(date));
+          const previews = monthPreview ? dayPreview(agenda, date, memos[date], schedules?.[date]) : [];
+          const shown = previews.slice(0, monthPreviewLimit);
+          const extra = previews.length - shown.length;
+          const description = shown.map(item => `${item.time} ${item.text}`).join('，');
           return <button key={date} type="button" data-date={date}
             className={`calendar-day${date.startsWith(month) ? '' : ' outside-month'}${date === today ? ' is-today' : ''}${date === selectedDate ? ' is-selected' : ''}`}
-            aria-label={`${date}${task ? '，有当日任务' : ''}${deadline ? '，有截止事项' : ''}`}
+            aria-label={`${date}${description ? `，${description}` : task ? '，有当日任务' : ''}${deadline ? '，有截止事项' : ''}${extra ? `，另有 ${extra} 项` : ''}`}
             aria-pressed={date === selectedDate} aria-current={date === today ? 'date' : undefined}
             onClick={() => selectDate(date)}>
             <span>{Number(date.slice(8))}</span>
             {(task || deadline) && <span className="calendar-day-markers" aria-hidden="true">
               {task && <i data-calendar-marker="task" />}{deadline && <i data-calendar-marker="deadline" />}
             </span>}
+            {shown.map(item => <span className="calendar-day-preview" key={item.key}
+              data-deadline={item.deadline || undefined} data-completed={item.completed || undefined}
+              title={`${item.time} ${item.text}`}>
+              <span className="calendar-preview-time">{item.time}</span>
+              <span className="calendar-preview-title">{previewTitle(item.text)}</span>
+            </span>)}
+            {extra > 0 && <span className="calendar-preview-more">+{extra} 项</span>}
           </button>;
         })}
       </div>
