@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { beginImageSave, endImageSave, imageIds, withTaskImages } from '../taskImages';
-import { taskDocuments, withDocuments, type TaskDocument } from '../taskDocuments';
+import { taskDocuments, withDocuments } from '../taskDocuments';
+import { appendTaskAttachments, importTaskFiles, taskAttachmentTypes, type ImportedTaskFile } from '../taskAttachments';
 import { linkFromSelection } from '../taskLinks';
 import { TaskImage } from './TaskImage';
 import { TaskDocuments } from './TaskDocuments';
@@ -18,9 +19,7 @@ interface Props {
   onAttachmentsChange: (update: (current: string) => string) => void;
 }
 
-type ImportedFile = TaskDocument & { kind?: string };
 type NativeDrop = { id?: string; text?: string };
-const fileTypes = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.rtf,.odt,.ods,.odp,.png,.jpg,.jpeg,.gif,.webp';
 
 export function MemoField({ period, label, text, attachments, children, actions, onChange, onAttachmentsChange }: Props) {
   const row = useRef<HTMLDivElement>(null);
@@ -32,7 +31,7 @@ export function MemoField({ period, label, text, attachments, children, actions,
   const images = imageIds(attachments);
   const documents = taskDocuments(attachments);
 
-  const importFiles = async (load: () => Promise<ImportedFile[]>) => {
+  const importFiles = async (load: () => Promise<ImportedTaskFile[]>) => {
     if (pending.current) { setError('附件正在保存，请稍候再添加。'); return; }
     pending.current = true;
     beginImageSave();
@@ -40,10 +39,7 @@ export function MemoField({ period, label, text, attachments, children, actions,
     setError('');
     try {
       const added = await load();
-      if (added.length) flushSync(() => onAttachmentsChange(current => withDocuments(
-        withTaskImages('', [...imageIds(current), ...added.filter(file => file.kind === 'image').map(file => file.id)]),
-        [...taskDocuments(current), ...added.filter(file => file.kind !== 'image')],
-      )));
+      if (added.length) flushSync(() => onAttachmentsChange(current => appendTaskAttachments(current, added)));
     } catch (cause) {
       setError(typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : '附件保存失败，请重试。');
     } finally {
@@ -53,25 +49,12 @@ export function MemoField({ period, label, text, attachments, children, actions,
     }
   };
 
-  const addFiles = (files: File[]) => importFiles(async () => {
-    if (files.length > 64) throw Error('每次最多添加 64 个文件。');
-    const selection = files.map(file => ({ file, image: /\.(png|jpe?g|gif|webp)$/i.test(file.name) || file.type.startsWith('image/') }));
-    if (selection.some(({ file, image }) => file.size > (image ? 10 : 20) * 1024 * 1024)) {
-      throw Error('附件超过大小限制（图片 10 MB，文档 20 MB）。');
-    }
-    const imported: ImportedFile[] = [];
-    for (const { file, image } of selection) {
-      const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-      const id = await invoke<string>(image ? 'save_task_image' : 'save_task_document', { bytes, name: file.name });
-      imported.push({ id, name: file.name, kind: image ? 'image' : 'document' });
-    }
-    return imported;
-  });
+  const addFiles = (files: File[]) => importFiles(() => importTaskFiles(files));
 
   const appendText = (value: string) => { if (value) onChange(text ? `${text}\n${value}` : value); };
   const nativeDrop = useRef<(drop: NativeDrop) => void>(() => {});
   nativeDrop.current = ({ id, text: value }) => {
-    if (id) void importFiles(() => invoke<ImportedFile[]>('take_dropped_files', { id }));
+    if (id) void importFiles(() => invoke<ImportedTaskFile[]>('take_dropped_files', { id }));
     else if (value) appendText(value);
   };
   useLayoutEffect(() => {
@@ -104,7 +87,7 @@ export function MemoField({ period, label, text, attachments, children, actions,
         <button type="button" className="memo-add-file" disabled={busy} aria-label={`${label}添加附件`}
           onClick={() => picker.current?.click()}>添加附件</button>
       </div>
-      <input ref={picker} type="file" hidden multiple accept={fileTypes} onChange={event => {
+      <input ref={picker} type="file" hidden multiple accept={taskAttachmentTypes} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
         event.currentTarget.value = '';
         if (files.length) void addFiles(files);
@@ -120,7 +103,7 @@ export function MemoField({ period, label, text, attachments, children, actions,
         if (files.length) { event.preventDefault(); void addFiles(files); }
         else if (!event.clipboardData.getData('text/plain') && !event.clipboardData.getData('text/html')) {
           event.preventDefault();
-          void importFiles(() => invoke<ImportedFile[]>('paste_task_documents'));
+          void importFiles(() => invoke<ImportedTaskFile[]>('paste_task_documents'));
         }
       }} />
     {busy && <span role="status" className="task-image-message">正在保存附件…</span>}

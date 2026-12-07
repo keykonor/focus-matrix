@@ -128,6 +128,63 @@ try {
   await wait("window.interactionCheck.linkOpens.includes('https://example.com/matrix-doc')");
   // Restore synthetic fixture's title for the existing history assertions.
   await edit(root+' .task-text','准备本周汇报');await click('.save-version-button');
+  const first = root + ' .subtask-row[data-subtask-id="first"]';
+  const attachments = '.subtask-attachments-dialog[open]';
+  assert.equal(await evaluate(`document.querySelectorAll('${first} .subtask-attachments-button').length`), 1, 'Each child has a compact attachment button');
+  const rowHeight = await evaluate(`document.querySelector('${first}').offsetHeight`);
+  await click(first + ' .subtask-attachments-button');
+  await wait(`document.querySelector('${attachments}')`);
+  await evaluate(`(() => {
+    const picker = document.querySelector('${attachments} input[type=file]');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['synthetic document'], '子任务资料.pdf', {type:'application/pdf'}));
+    picker.files = transfer.files;
+    picker.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await wait(`document.querySelector('${attachments} .document-open')?.textContent==='子任务资料.pdf'`);
+  await click(attachments + ' .document-open');
+  await click(attachments + ' .subtask-attachments-close');
+  await evaluate("window.interactionCheck.pause('save_task_image')");
+  await evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4; canvas.height = 4;
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), char => char.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], '子任务截图.png', {type:'image/png'}));
+    document.querySelector('${first} .subtask-text').dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+  })()`);
+  await wait("window.interactionCheck.pending('save_task_image')===1");
+  await edit(root + ' .subtask-row[data-subtask-id="second"] .subtask-text', '核对新版数字');
+  await evaluate("window.interactionCheck.release('save_task_image')");
+  await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks[0].text.includes('FocusMatrix图片:')");
+  assert.equal((await data()).tasks[0].subtasks[1].text, '核对新版数字');
+  await evaluate(`document.querySelector('${first}').scrollIntoView({block:'nearest'})`);
+  await nativeDrop(first + ' .subtask-text', {id:'subtask-native'});
+  await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks[0].text.includes('dddddddddd')");
+  await nativeDrop(first + ' .subtask-text', {text:'https://example.com/child'});
+  await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks[0].text.includes('https://example.com/child')");
+  const parentWithAttachments = (await data()).tasks[0];
+  assert.equal(parentWithAttachments.text.includes('example.com/child'),false);
+  assert.equal(parentWithAttachments.text.includes('FocusMatrix图片:'),false);
+  assert.equal(await evaluate(`document.querySelector('${first}').offsetHeight`),rowHeight);
+  await send('Page.reload');
+  await wait(`document.querySelector('${first} .subtask-attachments-button')`);
+  await click(first + ' .subtask-attachments-button');
+  await wait(`document.querySelectorAll('${attachments} .task-documents .document-open').length===2 && document.querySelector('${attachments} .task-image-preview img')?.naturalWidth>0`);
+  await click(attachments + ' .task-image-preview');
+  await wait(`document.querySelector('${attachments} .image-overlay')`);
+  await click(attachments + ' .image-overlay-close');
+  await click(attachments + ' .subtask-link-open');
+  await wait("window.interactionCheck.linkOpens.includes('https://example.com/child')");
+  await evaluate(`(() => {
+    const field = document.querySelector('${attachments} .subtask-link-form input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'https://example.com/another-child-link');
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await click(attachments + ' .subtask-link-form button');
+  await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks[0].text.includes('https://example.com/another-child-link')");
+  await click(attachments + ' .subtask-attachments-close');
+  console.log('Single-row child attachments, picker and native drop, clipboard image preview, and reload: OK');
   assert.equal(await evaluate("document.querySelectorAll('.subtask-row input[type=checkbox], .subtasks-toolbar').length"), 0);
   await click(root + ' .subtask-add-icon');
   await wait("document.querySelectorAll('.subtask-row').length===3");
@@ -140,6 +197,10 @@ try {
   await evaluate('document.querySelector(' + JSON.stringify(added) + ').dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}))');
   assert.equal(await evaluate("document.querySelectorAll('.subtask-row').length"), 3, 'Shift+Enter or IME must not add a child');
   const submitted = await evaluate('document.querySelector(' + JSON.stringify(added) + ').value');
+  assert.ok(await evaluate(`(() => {
+    const field = document.querySelector(${JSON.stringify(added)});
+    return Math.abs(field.clientHeight - parseFloat(getComputedStyle(field).lineHeight)) <= 1;
+  })()`), 'Only one text line fits, including for older multiline subtasks');
   await evaluate('document.querySelector(' + JSON.stringify(added) + ').focus()');
   await press('Enter');
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks?.length===4");
@@ -182,6 +243,11 @@ try {
   await click('.history-version[data-version-id="' + manualId + '"]');
   await wait("document.querySelector('.history-preview .subtasks-preview')");
   assert.ok((await evaluate("document.querySelector('.history-preview').innerText")).includes('整理结论'));
+  assert.equal(await evaluate("document.querySelector('.history-preview .subtasks-preview').innerText.includes('FocusMatrix')"),false);
+  await click('.history-preview .subtask-attachments-button');
+  await wait(`document.querySelector('${attachments} .document-open')`);
+  await press('Escape', { windowsVirtualKeyCode: 27 });
+  await wait(`!document.querySelector('${attachments}') && document.querySelector('.history-preview')`);
   await click('.history-restore'); await click('.history-confirm-button');
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0].subtasks[2].text!=='稍后恢复前的内容'");
   await click('[aria-label="关闭历史记录"]');

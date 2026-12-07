@@ -148,7 +148,8 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
       {source && <details className="assistant-source"><summary>阅读来源</summary>{source}</details>}
       <TaskDocuments text={task.text} busy={addingImage}
         onRemove={index => updateText(text, ids, taskDocuments(task.text).filter((_, i) => i !== index), true)} />
-      <SubtasksEditor focusId={subtaskFocus} items={task.subtasks ?? []} onChange={(subtasks, commit) => {
+      <SubtasksEditor focusId={subtaskFocus} items={task.subtasks ?? []} onChange={(update, commit) => {
+        const subtasks = update(taskRef.current.subtasks ?? []);
         taskRef.current = { ...taskRef.current, subtasks }; onChange(task.id, { subtasks }, commit);
       }} />
     </div>

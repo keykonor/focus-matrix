@@ -168,7 +168,7 @@ export default function App() {
       if(!canEdit())return;
       const {id,text,x,y,name}=event.payload;
       const hit=document.elementFromPoint(x,y);
-      const row=hit?.closest<HTMLElement>('.task-item, .memo-section, .chat-import-zone, .capture-panel');
+      const row=hit?.closest<HTMLElement>('.subtask-row, .task-item, .memo-section, .chat-import-zone, .capture-panel');
       if(row){row.dispatchEvent(new CustomEvent('focus-matrix:file-drop',{detail:{id,text}}));return;}
       const quadrant=hit?.closest<HTMLElement>('.quadrant')?.dataset.quadrant as QuadrantType|undefined;
       if(!quadrant||!quadrants.includes(quadrant)){setSaveNotice('请将文件拖到任务、备忘录时段或四象限空白处');return;}
