@@ -4,6 +4,47 @@ import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, p
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  it('applies a shared tomorrow to the morning, afternoon and evening in the same sentence', () => {
+    const source = '我明天上午要去取资料一趟，下午上英语课，晚上要去参加讲座';
+    const output = JSON.stringify({ events: [
+      { kind:'event', title:'取资料', date:'2026-12-07', source:'明天上午要去取资料一趟' },
+      { kind:'event', title:'上英语课', date:'2026-12-06', source:'上英语课' },
+      { kind:'event', title:'参加讲座', date:'2026-12-06', source:'晚上要去参加讲座' },
+    ] });
+    expect(previewChatEvents(output,source,'2026-12-07').map(entry => [entry.date,entry.period])).toEqual([
+      ['2026-12-08','morning'], ['2026-12-08','afternoon'], ['2026-12-08','evening'],
+    ]);
+  });
+
+  it('stops a shared date at a new sentence and starts another group at a new explicit day', () => {
+    const source = '明天上午要去取资料，下午上英语课，后天下午彩排，晚上排练。晚上整理课件。';
+    const output = JSON.stringify({ events: [
+      { kind:'event', title:'取资料', source:'明天上午要去取资料' },
+      { kind:'event', title:'上英语课', source:'下午上英语课' },
+      { kind:'event', title:'彩排', source:'后天下午彩排' },
+      { kind:'event', title:'排练', source:'晚上排练' },
+      { kind:'event', title:'整理课件', source:'晚上整理课件' },
+    ] });
+    expect(previewChatEvents(output,source,'2026-12-07').map(entry => entry.date))
+      .toEqual(['2026-12-08','2026-12-08','2026-12-09','2026-12-09',undefined]);
+  });
+
+  it('uses the current local reference time for a stated offset, including across midnight', () => {
+    const source = '两小时后开线上会议';
+    const output = JSON.stringify({ events:[{ kind:'event', title:'开线上会议', source, date:'2026-12-07', time:'21:00' }] });
+    expect(JSON.parse(buildChatExtractionInput(source,'2026-12-07',undefined,'23:10')).referenceTime).toBe('23:10');
+    expect(previewChatEvents(output,source,'2026-12-07','23:10')[0])
+      .toMatchObject({ date:'2026-12-08', hour:1, minute:10 });
+    const olderChat = '【原消息：2026-12-06】\n' + source;
+    expect(previewChatEvents(output,olderChat,'2026-12-07','23:10')[0])
+      .toMatchObject({ date:undefined, hour:undefined, ambiguousDate:true });
+    const batch = '半小时后提交报告，两小时后开线上会议';
+    const batchOutput = JSON.stringify({ events:[
+      { kind:'deadline', title:'提交报告', source:'提交报告' }, { kind:'event', title:'开线上会议', source:'开线上会议' },
+    ] });
+    expect(previewChatEvents(batchOutput,batch,'2026-12-07','23:10').map(({date,hour,minute}) => [date,hour,minute]))
+      .toEqual([['2026-12-07',23,40],['2026-12-08',1,10]]);
+  });
   it('keeps the calendar out of an input without weekdays', () => {
     expect(JSON.parse(buildChatExtractionInput('12月12日 15:00 开会','2026-12-06')).calendar).toEqual([]);
   });

@@ -14,7 +14,7 @@ export function normalizeScreenshotText(source: string): string {
     .trim()).join('\n');
 }
 
-export function buildChatExtractionInput(text: string, reference: string, images?: string[]): string {
+export function buildChatExtractionInput(text: string, reference: string, images?: string[], referenceTime?: string): string {
   if (!isDateKey(reference)) throw Error('参考日期无效，请返回日历重新选择。');
   if (!text.trim() && !images?.length) throw Error('没有读到聊天文字。');
   if (text.length > 12_000) throw Error('每次最多提取 12,000 字，请分批导入。');
@@ -28,7 +28,8 @@ export function buildChatExtractionInput(text: string, reference: string, images
     return label + ' ' + days.join('、');
   }) : [];
   const source = text.normalize('NFKC').trim().replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu, '');
-  return JSON.stringify({ reference, calendar: weeks, source, ...(images?.length ? { images } : {}) });
+  return JSON.stringify({ reference, ...(clock(referenceTime) ? { referenceTime } : {}), calendar: weeks, source,
+    ...(images?.length ? { images } : {}) });
 }
 
 export function screenshotSources(text: string, screenshots: string[]) {
@@ -36,14 +37,14 @@ export function screenshotSources(text: string, screenshots: string[]) {
     .filter(Boolean).join('\n\n');
 }
 
-export function previewVisionEvents(output: string, source: string, imageCount: number, reference: string) {
+export function previewVisionEvents(output: string, source: string, imageCount: number, reference: string, referenceTime?: string) {
   const { imageSources } = JSON.parse(output) as { imageSources?: unknown };
   if (!Array.isArray(imageSources) || imageSources.length !== imageCount ||
     imageSources.some(text => typeof text !== 'string' || text.length > 12000) || !imageSources.some(text => text.trim())) {
     throw Error('云端没有返回可核对的截图内容。');
   }
   return { excerpts: screenshotSources('', imageSources),
-    entries: previewChatEvents(output, screenshotSources(source, imageSources.map(normalizeScreenshotText)), reference) };
+    entries: previewChatEvents(output, screenshotSources(source, imageSources.map(normalizeScreenshotText)), reference, referenceTime) };
 }
 
 function field(value: unknown, limit: number): string {
@@ -174,9 +175,24 @@ function dateEvidence(source: string, reference?: string): string | undefined {
 type ScreenshotAgenda = { date: string; heading: string };
 const agendaBreakfast = /^早餐(?:$|[\s(〈:])/;
 const agendaAllDay = /^全天[\s:]*\S/;
+const pairedDay = /^(?:我(?:们)?\s*)?(大前天|前天|昨天|今天|明天|大后天|后天|(?:上上|上|本|这|下下|下)?(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])\s*(?=凌晨|早上|上午|中午|下午|傍晚|晚上)/;
+const periodContinuation = /[,，、](?=\s*(?:凌晨|早上|上午|中午|下午|傍晚|晚上))/;
+const elapsedDuration = /半(?:个)?\s*小时|(?:\d{1,5}|[一二两三四五六七八九十百]{1,4})\s*(?:个\s*)?(?:小时|分钟)/;
+const afterDuration = new RegExp(`^(?:我(?:们)?|请|从现在起)?(${elapsedDuration.source})后`);
+const independentDay = /大[前后]天|前天|昨天|昨晚|明[天早晚]|今[天早晚]|后天|(?:上上|上|本|这|下下|下)?(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月/;
+const clauseBoundary = new RegExp(`[。！？；!?;]|[,，、](?=\\s*(?:${independentDay.source}|(?:${elapsedDuration.source})后))`);
 
-function sourceClauses(source: string, reference?: string) {
+function splitDateGroup(text: string, base?: string) {
+  const row = text.trim();
+  const anchor = pairedDay.exec(row)?.[1];
+  const parts = anchor ? row.split(periodContinuation) : [row];
+  const sharedDate = anchor && parts.length > 1 ? { date:dateEvidence(anchor, base), evidence:anchor } : undefined;
+  return parts.map(part => ({ text:part.trim(), sharedDate })).filter(part => part.text);
+}
+
+function sourceClauses(source: string, reference?: string, referenceTime?: string) {
   let base = reference;
+  let baseTime = referenceTime;
   let section = 0;
   let screenshot = false;
   let document: string | undefined;
@@ -184,6 +200,7 @@ function sourceClauses(source: string, reference?: string) {
   const clauses = source.normalize('NFKC').replace(/(中午|凌晨|上午|下午|晚上|早上|傍晚)\s*\r?\n[ \t]*(?=\d)/g, '$1').split(/\r?\n/).flatMap(line => {
     if (/^【截图 \d+】$/.test(line.trim())) {
       base = reference;
+      baseTime = undefined;
       screenshot = true;
       document = undefined;
       heading = undefined;
@@ -195,6 +212,7 @@ function sourceClauses(source: string, reference?: string) {
     if (file) {
       document = file[1];
       base = reference;
+      baseTime = undefined;
       screenshot = false;
       heading = undefined;
       section++;
@@ -204,12 +222,14 @@ function sourceClauses(source: string, reference?: string) {
     if (forwarded) {
       const key = forwarded[1] ?? forwarded[2];
       base = isDateKey(key) ? key : undefined;
+      baseTime = undefined;
       heading = undefined;
       section++;
       return [];
     }
     if (unknownForwardedDate.test(trimmed)) {
       base = undefined;
+      baseTime = undefined;
       heading = undefined;
       section++;
     }
@@ -217,15 +237,18 @@ function sourceClauses(source: string, reference?: string) {
     if (header) {
       const key = [header[1], header[2].padStart(2, '0'), header[3].padStart(2, '0')].join('-');
       base = isDateKey(key) ? key : reference;
+      const time = header[0].match(/(\d{1,2})\s*:\s*(\d{2})/);
+      baseTime = time ? clock(time[1].padStart(2, '0') + ':' + time[2]) : undefined;
       heading = screenshot && header[0] === trimmed && !/[\[\]:]/.test(trimmed) && base === key
         ? { date:key, heading:trimmed }
         : undefined;
       if (section && header[0] === trimmed && !trimmed.includes(':') && base === key) {
-        return [{ text: trimmed, base, section, document, times: new Set<string>(), heading: undefined }];
+        return [{ text: trimmed, base, baseTime, section, document, times: new Set<string>(), heading: undefined, sharedDate: undefined }];
       }
     }
-    return trimmed.slice(header?.[0].length ?? 0).split(/[。！？；!?;]|[,，](?=\s*(?:明[天早晚]|今[天早晚]|后天|周[一二三四五六日天]|下周|\d{1,2}月))/)
-      .map(value => value.trim()).filter(Boolean).map(text => ({ text, base, section, document, times: sourceClockTimes(text), heading }));
+    return trimmed.slice(header?.[0].length ?? 0).split(clauseBoundary)
+      .flatMap(value => splitDateGroup(value, base))
+      .map(row => ({ ...row, base, baseTime, section, document, times: sourceClockTimes(row.text), heading }));
   });
   const timedRows = new Map<ScreenshotAgenda, number>();
   for (const row of clauses) {
@@ -247,6 +270,17 @@ function inferPeriod(source: string) {
 function uniqueValue<T>(values: (T | undefined)[]): T | undefined {
   const found = new Set(values.filter((value): value is T => value !== undefined));
   return found.size === 1 ? [...found][0] : undefined;
+}
+
+function relativeClock(duration: string, base?: string, baseTime?: string) {
+  if (!base || !baseTime) return;
+  const amount = duration.match(/^(\d+|[一二两三四五六七八九十百]+)(?:个)?(小时|分钟)$/);
+  const minutes = amount ? (/^\d+$/.test(amount[1]) ? Number(amount[1]) : spokenNumber(amount[1])) * (amount[2] === '小时' ? 60 : 1) : 30;
+  if (!Number.isInteger(minutes) || minutes <= 0) return;
+  const now = dateFromKey(base);
+  now.setHours(Number(baseTime.slice(0, 2)), Number(baseTime.slice(3)), 0, 0);
+  const target = new Date(now.getTime() + minutes * 60_000);
+  return { date:localDateKey(target), time:chatTimeLabel(target.getHours(), target.getMinutes()) };
 }
 
 function explicitReminder(source: string) {
@@ -388,7 +422,7 @@ function labeledDeadline(evidence: string, reference?: string): ChatPreview | un
     period, deadline: true, sourceText: evidence };
 }
 
-export function previewChatEvents(output: string, source: string, reference?: string): ChatPreview[] {
+export function previewChatEvents(output: string, source: string, reference?: string, referenceTime?: string): ChatPreview[] {
   let result: unknown;
   try { result = JSON.parse(output); }
   catch { throw Error('本地模型未返回可读取的事项，请重试。'); }
@@ -396,7 +430,7 @@ export function previewChatEvents(output: string, source: string, reference?: st
     throw Error('本地模型返回的事项格式有误，请重试。');
   }
   const original = compact(source);
-  const clauses = sourceClauses(source, reference && isDateKey(reference) ? reference : undefined);
+  const clauses = sourceClauses(source, reference && isDateKey(reference) ? reference : undefined, clock(referenceTime));
   const events = result.events.slice(0, 24).filter((value): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && taskDescription(value.title, 150) &&
       (value.kind === 'event' || value.kind === 'deadline')));
@@ -440,10 +474,15 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const quotedClauses = quoted ? clauses.filter(clause =>
       compact(quoted).includes(compact(clause.text)) || compact(clause.text).includes(compact(quoted))) : [];
     const quotedBases = new Set(quotedClauses.map(clause => clause.base));
+    const ownRow = uniqueValue(quotedClauses) ?? bound;
+    const groupedRow = ownRow?.sharedDate ? ownRow : undefined;
+    const offsetDuration = ownRow && afterDuration.exec(compact(ownRow.text))?.[1];
+    const offset = offsetDuration ? relativeClock(offsetDuration, ownRow.base, ownRow.baseTime) : undefined;
     const agendaRow = bound?.agenda ? bound : quotedClauses.length === 1 && quotedClauses[0].agenda ? quotedClauses[0] : undefined;
     if (agendaRow) representedRows.add(agendaRow);
-    const evidence = agendaRow?.text ?? (oldQuote !== quoted && bound?.text ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : ''));
-    const base = agendaRow?.base ?? (quoted && quotedBases.size === 1 ? [...quotedBases][0] : bound?.base);
+    const evidence = (agendaRow ?? groupedRow ?? (offsetDuration ? ownRow : undefined))?.text ??
+      (oldQuote !== quoted && bound?.text ? bound.text : quoted ?? bound?.text ?? (durationDeadline ? source : ''));
+    const base = (agendaRow ?? groupedRow)?.base ?? (quoted && quotedBases.size === 1 ? [...quotedBases][0] : bound?.base);
     // A screenshot often puts the title, date and time in separate rows.
     // Only borrow metadata across rows for a single extracted event in one section.
     const nearby = !agendaRow && events.length === 1 && new Set(clauses.map(clause => clause.section)).size === 1 ? clauses : [];
@@ -456,15 +495,19 @@ export function previewChatEvents(output: string, source: string, reference?: st
     const evidenceTimes = sourceClockTimes(evidence);
     const allDay = !deadline && agendaAllDay.test(evidence);
     const rowTime = !deadline && (agendaRow || range?.overnight) ? range?.start ?? uniqueValue([...evidenceTimes]) : undefined;
-    const time = allDay ? undefined : durationDeadline?.time ?? rowTime ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
+    const time = allDay ? undefined : durationDeadline?.time ?? offset?.time ?? rowTime ?? (labeled?.hour !== undefined ? chatTimeLabel(labeled.hour, labeled.minute ?? 0) : undefined) ??
       (proposedTime ? (evidenceTimes.has(proposedTime) || nearbyTimes.has(proposedTime) ? proposedTime : undefined)
         : range?.start ?? uniqueValue([...evidenceTimes]) ?? uniqueValue([...nearbyTimes]));
     const explicitDate = labeled ? labeled.date : dateEvidence(evidence, base);
     const dateText = range?.overnight ? evidence.replace(/(?:次日|翌日|第二天)\s*(?=\d{1,2}:)/, '') : evidence;
     const mentionsDate = /\d{1,2}\s*[月日号]|明天|后天|今天|明早|明晚|今早|今晚|次日|翌日|(?:周|星期)[一二三四五六日天]/.test(dateText);
     const inheritedAgenda = !mentionsDate ? agendaRow?.agenda : undefined;
-    const ambiguousDate = event.dateStatus === 'ambiguous' || (!explicitDate && /(?:或|还没定|待定|不确定)/.test(evidence) && mentionsDate);
-    const date = ambiguousDate ? undefined : durationDeadline?.date ?? (labeled ? labeled.date : explicitDate ?? inheritedAgenda?.date ?? nearbyDate);
+    const inheritedGroup = !mentionsDate ? groupedRow?.sharedDate : undefined;
+    const missingAnchor = Boolean((offsetDuration && !offset) || (groupedRow?.sharedDate && !groupedRow.sharedDate.date));
+    const ambiguousDate = (event.dateStatus === 'ambiguous' && !groupedRow?.sharedDate?.date && !offset) || (missingAnchor && !explicitDate) ||
+      (!explicitDate && /(?:或|还没定|待定|不确定)/.test(evidence) && mentionsDate);
+    const date = ambiguousDate ? undefined : durationDeadline?.date ?? offset?.date ??
+      (labeled ? labeled.date : explicitDate ?? inheritedGroup?.date ?? inheritedAgenda?.date ?? nearbyDate);
     const notice = !date && !deadline && time && events.length === 1 && nearbyDates.size === 0
       ? structuredNoticeDate(source, title, time) : undefined;
     const rangeEnd = range?.start === time ? range?.end : undefined;
@@ -481,8 +524,9 @@ export function previewChatEvents(output: string, source: string, reference?: st
       address && locationEvidence.includes(compact(address)) && '地址 ' + address,
       preparation && '准备 ' + preparation].filter(Boolean).join(' · ');
     const agendaEvidence = inheritedAgenda && !explicitDate && evidence ? [inheritedAgenda.heading, evidence].join('\n') : undefined;
-    const document = (agendaRow ?? uniqueValue(quotedClauses) ?? bound)?.document;
-    const eventEvidence = notice?.evidence ?? agendaEvidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence);
+    const document = (agendaRow ?? ownRow)?.document;
+    const groupEvidence = inheritedGroup && [inheritedGroup.evidence, evidence].join('\n');
+    const eventEvidence = notice?.evidence ?? agendaEvidence ?? groupEvidence ?? (nearby.length > 1 ? nearby.map(clause => clause.text).join('\n') : evidence);
     const remindMinutes = explicitReminder(evidence) ?? (bound?.text ? explicitReminder(bound.text) : undefined);
     const repeat = !deadline && /(?:每天|每日)/.test(evidence) ? 'daily' : !deadline && /(?:每周|每星期)/.test(evidence) ? 'weekly' : undefined;
     previews.push({ date: ambiguousDate ? undefined : date ?? notice?.date, period, hour, ...(allDay ? { allDay:true } : {}),

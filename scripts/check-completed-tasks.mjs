@@ -817,6 +817,44 @@ try {
     assert.deepEqual(items.map(({date, startTime, endTime}) => [date, startTime, endTime]),
       [['2026-11-17', '15:15', '17:30'], ['2026-11-17', '18:00', undefined]]);
   });
+  await regression('import uses the current day after midnight and shares tomorrow across a spoken agenda', async () => {
+    await reloadInteraction([], { calendarOpen:true }, { tasks:[] });
+    await wait("document.querySelector('[data-date=\"2026-10-15\"]')");
+    await evaluate("document.querySelector('[data-date=\"2026-10-15\"]').click()");
+    await wait("document.querySelector('.daily-memos').dataset.selectedDate === '2026-10-15'");
+    await evaluate("document.querySelector('.import-button').click()");
+    await wait("document.querySelector('.chat-options input[type=date]')");
+    const dateInput = "document.querySelector('.chat-options input[type=date]')";
+    const initialReference = await evaluate(`${dateInput}.value`);
+    await evaluate("window.setTestDay('2026-10-17T00:00:01+08:00')");
+    await wait("document.querySelector('.calendar-day[data-date=\"2026-10-17\"][aria-current=date]')");
+    await wait("document.querySelector('.calendar-button')?.disabled === false");
+    const snapshot = await data();
+    const modelOutput = { events:[
+      {kind:'event',title:'取资料',source:'明天上午去取资料',date:'2026-10-16'},
+      {kind:'event',title:'上英语课',source:'上英语课',date:'2026-10-15'},
+      {kind:'event',title:'参加讲座',source:'晚上参加讲座',date:'2026-10-15'},
+    ] };
+    await evaluate(`sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify(modelOutput))})`);
+    await attemptInput('#chat-source', '我明天上午去取资料，下午上英语课，晚上参加讲座');
+    await pressEnter();
+    await wait("document.querySelectorAll('.chat-preview-meta').length === 3");
+    const readDates = () => evaluate("[...document.querySelectorAll('.chat-preview-fields input[type=date]')].map(input => input.value)");
+    const payload = await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input)");
+    assert.deepEqual({ initialReference, requestReference:payload.reference, referenceTime:payload.referenceTime, dates:await readDates() }, {
+      initialReference:'2026-10-16', requestReference:'2026-10-17', referenceTime:'00:00', dates:['2026-10-18','2026-10-18','2026-10-18'],
+    });
+    await evaluate(`(() => {
+      const input = ${dateInput};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '2026-10-20');
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await evaluate("document.querySelector('.chat-import-zone .chat-primary').click()");
+    await wait("document.querySelectorAll('.chat-preview-fields input[type=date]').length === 3 && !document.querySelector('.chat-import-zone .chat-primary').disabled");
+    assert.deepEqual(await readDates(), ['2026-10-21','2026-10-21','2026-10-21']);
+    assert.deepEqual(await data(), snapshot);
+  });
   assert.deepEqual(errors, [], 'Browser exceptions or network failures');
   if (interactionFailures.length) throw new AggregateError(interactionFailures, 'Interaction preservation regressions failed');
 } finally {

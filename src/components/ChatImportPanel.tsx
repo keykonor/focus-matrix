@@ -5,6 +5,7 @@ import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
 import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewVisionEvents, screenshotSources } from '../chatExtraction';
+import { localDateKey } from '../calendarModel';
 import { EMPTY_AGENDA, type AgendaData } from '../agenda';
 import { findImportConflicts, type ImportConflictRow } from '../importConflicts';
 import { memoPeriods, quadrants, quadrantNames, type QuadrantType, type DailyMemos, type MemoPeriod } from '../types';
@@ -16,7 +17,7 @@ import './chatImport.css';
 import type { CaptureSeed } from './CapturePanel';
 
 interface Props {
-  date: string;
+  today: string;
   seed?: CaptureSeed;
   memos: DailyMemos;
   schedules?: DailyMemoSchedules;
@@ -88,9 +89,10 @@ function ConflictTable({ title, rows, confirmed = false }: { title: string; rows
   </div>;
 }
 
-export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
+export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
-  const [reference, setReference] = useState(seed?.referenceDate ?? date);
+  const [selectedReference, setSelectedReference] = useState(seed?.referenceDate);
+  const reference = selectedReference ?? today;
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -183,6 +185,10 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
 
   const extract = async (sourceText = text, transcribed = false) => {
     if (processing.current || downloadingModel) return;
+    const now = new Date();
+    const systemDate = localDateKey(now);
+    const reference = selectedReference ?? systemDate;
+    const referenceTime = reference === systemDate ? chatTimeLabel(now.getHours(), now.getMinutes()) : undefined;
     const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const request: Extraction = { requestId, controller: new AbortController(), native: false };
     active.current = request;
@@ -198,7 +204,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
     const usedModels = new Set<string>();
     const infer = async (text: string, sourceKind: string, useCloud: boolean, imageData?: string[]) => {
       signal.throwIfAborted();
-      const input = buildChatExtractionInput(text, reference, imageData);
+      const input = buildChatExtractionInput(text, reference, imageData, referenceTime);
       request.native = true;
       try {
         const response = await invoke<string>('extract_chat_events', {
@@ -243,7 +249,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
           const imageData = await encodeChatImages(queued, signal);
           const result = await infer(chunks[0]?.text ?? '', 'ocr', true, imageData);
           if (!current()) return;
-          const { entries, excerpts } = previewVisionEvents(result.output, chunks[0]?.text ?? '', queued.length, reference);
+          const { entries, excerpts } = previewVisionEvents(result.output, chunks[0]?.text ?? '', queued.length, reference, referenceTime);
           collected.push(...entries);
           rawSource = [source.trim(), excerpts].filter(Boolean).join('\n\n');
           updateSnapshot();
@@ -286,13 +292,13 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
             result = await infer(chunk.text, kind, false);
           }
           if (!current()) return;
-          collected.push(...previewChatEvents(result.output, chunk.text, reference));
+          collected.push(...previewChatEvents(result.output, chunk.text, reference, referenceTime));
           if (result.modelLabel) usedModels.add(result.modelLabel);
         } catch (cause) {
           if (!current()) return;
           failed++;
           lastError = cause;
-          collected.push(...previewChatEvents('{"events":[]}', chunk.text, reference));
+          collected.push(...previewChatEvents('{"events":[]}', chunk.text, reference, referenceTime));
         }
       }
       const entries = mergeSchedulePreviews(collected);
@@ -523,7 +529,6 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
   const defaultLayout = (plan: (typeof plans)[string]) => plan.existing ?? plan.suggested;
   const patch = (id: number, changes: Partial<Omit<PreviewRow, 'id'>>) => setPreview(current =>
     current.map(entry => entry.id === id ? { ...entry, ...changes } : entry));
-  const today = new Date().toLocaleDateString('sv-SE');
   const notes = preview.flatMap((entry, index) => {
     const notices = [
       duplicate.has(entry.id) && '重复事项，导入时跳过',
@@ -728,7 +733,7 @@ export function ChatImportPanel({ date, seed, memos, schedules, agenda = EMPTY_A
     <details className="chat-options">
       <summary>详细介绍</summary>
       <div className="chat-option-fields">
-        <label>参考日期 <input type="date" value={reference} disabled={inputLocked} onChange={event => setReference(event.target.value)} /></label>
+        <label>参考日期 <input type="date" value={reference} disabled={inputLocked} onChange={event => setSelectedReference(event.target.value)} /></label>
         <label>语音转写方式 <select aria-label="语音转写方式" value={voiceProvider} disabled={inputLocked || deepSeekVoice === undefined}
           onChange={event => setSelectedVoice(event.currentTarget.value === 'deepseek' ? 'deepseek' : 'windows')}>
           <option value="deepseek" disabled={!deepSeekVoice}>DeepSeek ASR{deepSeekVoice === false ? '（待配置 API Key）' : ''}</option>
