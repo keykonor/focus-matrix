@@ -219,6 +219,12 @@ try {
   }
   await switchCalendar('periods');
   await wait("document.querySelector('[data-period=morning]')");
+  const checkCalendarSpace = async () => {
+    const height = await evaluate("Math.round(document.querySelector('[data-board-period=morning]').getBoundingClientRect().top - document.querySelector('.daily-memos').getBoundingClientRect().top)");
+    console.log('Calendar header height', height);
+    assert.ok(height <= 122, 'compact calendar header leaves room for appointments');
+  };
+  await checkCalendarSpace();
   assert.equal(await evaluate("Boolean(document.querySelector('.planner-time-grid'))"),false);
   assert.match(await evaluate(`document.querySelector('[data-board-period=afternoon] [data-agenda-id="${eventId}"]')?.textContent`), /16:00–17:00.*详细设置自动保存/);
   assert.match(await evaluate("document.querySelector('[data-board-period=morning] .calendar-hour-note')?.textContent"), /09:00.*原有小时备忘录/);
@@ -371,6 +377,7 @@ try {
     await wait("document.querySelector('.calendar-panel').getClientRects().length");
     assert.ok(await evaluate("document.querySelector('.calendar-panel').scrollWidth <= document.querySelector('.calendar-panel').clientWidth+1"));
     const smallMemo = await evaluate("document.querySelector('[data-period=afternoon]').value");
+    await checkCalendarSpace();
     await type('[data-period=afternoon]', '小窗定时测试');
     await click('.memo-afternoon .memo-promote');
     assert.ok(await evaluate("document.querySelector('.memo-promotion-form').scrollWidth <= document.querySelector('.memo-promotion-form').clientWidth+1"));

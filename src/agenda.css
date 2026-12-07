@@ -1,17 +1,17 @@
 .agenda-panel {
-  margin: 0 0 16px;
-  padding: 14px;
+  margin: 0 0 6px;
+  padding: 4px 8px;
   border: 1px solid #b7cfc0;
-  border-radius: 8px;
+  border-radius: 5px;
   color: #244b38;
   background: rgba(255, 255, 255, .32);
 }
 .agenda-heading, .agenda-editor-actions { display: flex; align-items: center; gap: 10px; }
-.agenda-heading { align-items: baseline; }
-.agenda-heading h3 { flex: none; margin: 0; font-size: 16px; }
+.agenda-heading { align-items: center; font-size: 12px; }
+.agenda-heading h3 { flex: none; margin: 0; font-size: 14px; }
 .agenda-summary { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .agenda-summary li { min-width: 0; max-width: 100%; }
-.agenda-summary button { max-width: 100%; overflow-wrap: anywhere; padding: 4px 8px; border: 1px solid #b7cfc0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.agenda-summary button { max-width: 100%; overflow-wrap: anywhere; padding: 3px 6px; border: 1px solid #b7cfc0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .agenda-summary button:hover { background: rgba(255, 255, 255, .55); }
 .agenda-unscheduled { margin: 0 0 12px; padding: 10px 12px 2px; border: 1px solid #bdd3c3; border-radius: 6px; background: rgba(255, 255, 255, .38); }
 .agenda-unscheduled h3 { margin: 0; font-size: 13px; }

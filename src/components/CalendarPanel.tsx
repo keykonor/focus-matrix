@@ -195,17 +195,17 @@ export function CalendarPanel({
     </aside>
     <section className="daily-memos" aria-labelledby="memo-date-heading" data-selected-date={selectedDate}>
       <div className="memo-heading">
-        <div><p className="memo-eyebrow">{selected.getFullYear()} · 每日备忘录</p><h2 id="memo-date-heading">{dateFormatter.format(selected)}</h2></div>
+        <h2 id="memo-date-heading">{dateFormatter.format(selected)}</h2>
+        <div className="memo-save-hint"><button type="button" className="today-button" onClick={() => selectDate(today)}>回到今天</button><span>自动保存</span></div>
+        <div className="calendar-view-switch" role="group" aria-label="日程视图">
+          <button type="button" data-calendar-mode="periods" aria-pressed={mode === 'periods'} onClick={() => switchMode('periods')}>早上 / 下午 / 晚上</button>
+          <button type="button" data-calendar-mode="hourly" aria-pressed={mode === 'hourly'} onClick={() => switchMode('hourly')}>24 小时</button>
+        </div>
         {mode === 'hourly' && <div className="memo-heading-actions">
         <button type="button" className="memo-schedule-button" aria-expanded={Boolean(draft)} aria-controls="memo-schedule-editor"
           onClick={() => setEditingSchedule(draft ? undefined : { date: selectedDate, hours: schedule.hours })}>
           显示小时
         </button></div>}
-      </div>
-      <div className="memo-save-hint"><span>自动保存</span><button type="button" className="today-button" onClick={() => selectDate(today)}>回到今天</button></div>
-      <div className="calendar-view-switch" role="group" aria-label="日程视图">
-        <button type="button" data-calendar-mode="periods" aria-pressed={mode === 'periods'} onClick={() => switchMode('periods')}>早上 / 下午 / 晚上</button>
-        <button type="button" data-calendar-mode="hourly" aria-pressed={mode === 'hourly'} onClick={() => switchMode('hourly')}>24 小时</button>
       </div>
       {draft && <section className="memo-schedule-editor" id="memo-schedule-editor" aria-label="当日时间段设置">
         <fieldset aria-label="选择显示的小时">

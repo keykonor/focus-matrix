@@ -23,6 +23,11 @@
 .split-view .assistant-columns .calendar-sidebar { max-width: 420px; margin-inline: auto; padding: 12px clamp(6px,1.6vw,24px); }
 .split-view .assistant-columns .daily-memos { border-top: 1px solid var(--rule); border-left: 0; padding: 10px clamp(6px,1.6vw,24px) 20px; }
 .split-view .assistant-columns .calendar-days { gap: 2px; }
+.split-view .calendar-month-header { margin-bottom: 5px; }
+.split-view .calendar-day { height: 26px; }
+.split-view .diary-section { margin-top: 6px; }
+.split-view .diary-narrow-toggle { display: inline-block; margin-inline-start: auto; padding: 4px 8px; border: 1px solid var(--rule); border-radius: 4px; background: transparent; color: inherit; font-size: 12px; }
+.split-view .diary-section:not(.is-expanded) .diary-text { display: none; }
 .assistant-source { color: #48617a; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .board-event-handle { border: 0; padding: 4px; color: #536c81; background: transparent; cursor: grab; touch-action: none; align-self: start; }
 .board-event-handle:active { cursor: grabbing; }

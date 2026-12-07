@@ -111,7 +111,7 @@ export function MemoField({ period, label, text, attachments, children, actions,
       }} />
     </div>
     {children}
-    <textarea ref={field} id={`memo-field-${period}`} className="memo-text" data-period={period} rows={2} value={text}
+    <textarea ref={field} id={`memo-field-${period}`} className="memo-text" data-period={period} rows={1} value={text}
       aria-label={`${label}备忘录`} placeholder={`写下${label}的安排…`}
       onChange={event => onChange(event.target.value)}
       onClick={(event) => { const url = linkFromSelection(text, event.currentTarget); if (url) { setError(''); void invoke('open_task_link', { url }).catch(() => setError('无法打开链接，请检查默认浏览器设置。')); } }}

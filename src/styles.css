@@ -315,8 +315,8 @@ button { cursor: pointer; }
 .calendar-day.is-selected [data-calendar-marker='deadline'] { background: #deb2ff; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 11px; color: #527464; font-size: 11px; }
 .calendar-legend span { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
-.calendar-view-switch { position: sticky; top: 0; z-index: 1; display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 4px; padding: 3px; margin-bottom: 12px; border-radius: 7px; background: #e4eee4; }
-.calendar-view-switch button { min-height: 29px; padding: 5px 10px; border: 1px solid #bdd3c3; border-radius: 5px; background: #f8fbf7; color: #315747; font-size: 12px; }
+.calendar-view-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 3px; padding: 2px; border-radius: 7px; background: #e4eee4; }
+.calendar-view-switch button { min-height: 29px; padding: 4px 7px; border: 1px solid #bdd3c3; border-radius: 5px; background: #f8fbf7; color: #315747; font-size: 12px; }
 .calendar-view-switch button[aria-pressed='true'] { border-color: #286247; background: #286247; color: #fff; }
 .calendar-view-switch button:hover:not([aria-pressed='true']) { background: #fff; }
 .calendar-view-switch button:focus-visible, .calendar-hour-note button:focus-visible { outline: 2px solid #286247; outline-offset: 2px; }
@@ -347,12 +347,11 @@ button { cursor: pointer; }
 .diary-text:focus { outline:1px solid #80a793; background:rgba(255,255,255,.32); }
 .diary-text::placeholder { color:#9bb3a7; font-size:12px; }
 .calendar-hint { margin: 12px 0 0; color: #87a293; font-size: 11px; line-height: 1.8; }
-.daily-memos { min-width: 0; padding: 25px clamp(20px, 3vw, 42px) 30px; border-left: 1px solid rgba(91,135,108,.10); }
-.memo-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.memo-eyebrow { margin: 0 0 5px; color: #83a194; font-size: 11px; }
-.memo-heading h2 { margin: 0; color: #376a52; font-size: clamp(19px, 2.5vw, 27px); font-weight: 650; line-height: 1.4; }
-.memo-save-hint { display: flex; align-items: center; gap: 12px; margin: 8px 0 7px; color: #648574; font-size: 11px; }
-.memo-section { display: block; margin: 0 0 17px; }
+.daily-memos { min-width: 0; padding: 12px clamp(16px, 2vw, 28px) 20px; border-left: 1px solid rgba(91,135,108,.10); }
+.memo-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
+.memo-heading h2 { margin: 0; color: #376a52; font-size: clamp(16px, 1.65vw, 19px); font-weight: 650; line-height: 1.4; }
+.memo-save-hint { display: flex; align-items: center; gap: 7px; margin-inline-end: auto; color: #648574; font-size: 11px; }
+.memo-section { display: block; margin: 0 0 8px; }
 .memo-label { display: block; color: #547b66; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
 .memo-field-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .memo-field-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
@@ -368,7 +367,7 @@ button { cursor: pointer; }
 .memo-promotion-submit:not(:disabled) { background: #e0eee4; border-color: #8caf99; }
 .memo-afternoon .memo-label { color: #477b7c; }
 .memo-evening .memo-label { color: #52798f; }
-.memo-text { display: block; width: 100%; min-height: 65px; padding: 8px 2px; border: 0; border-bottom: 1px solid rgba(94,143,122,.18); border-radius: 0; background: transparent; color: #365d50; font-size: var(--task-font-size, 16px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; outline: 0; }
+.memo-text { display: block; width: 100%; min-height: 31px; padding: 4px 2px; border: 0; border-bottom: 1px solid rgba(94,143,122,.18); border-radius: 0; background: transparent; color: #365d50; font-size: var(--task-font-size, 16px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; outline: 0; }
 .memo-text::placeholder { color: #9bb3a7; font-size: 13px; }
 .memo-text:hover { background: rgba(255,255,255,.15); }
 .memo-text:focus { background: rgba(255,255,255,.25); border-bottom-color: #80a793; }
@@ -469,8 +468,8 @@ button { cursor: pointer; }
   .calendar-button { padding: 4px; font-size: 11px; }
   .calendar-panel { grid-template-columns: 212px minmax(0, 1fr); }
   .calendar-sidebar { padding: 20px 14px; }
-  .daily-memos { padding: 19px 20px 24px; }
-  .memo-heading { flex-wrap: wrap; gap: 5px; }
+  .daily-memos { padding: 10px 16px 20px; }
+  .memo-heading { gap: 4px 8px; }
   .settings-button { width: 27px; height: 27px; font-size: 19px; }
   .quadrant { padding: 15px 14px 12px; }
   .quadrant-heading { margin-bottom: 12px; }
@@ -502,7 +501,7 @@ button { cursor: pointer; }
   .diary-section { margin-top: 9px; }
   .diary-narrow-toggle { display: inline-block; margin-inline-start: auto; min-height: 28px; padding: 4px 8px; border: 1px solid #bdd3c3; border-radius: 4px; background: rgba(255,255,255,.3); color: #416a50; font-size: 11px; }
   .diary-section:not(.is-expanded) .diary-text { display: none; }
-  .daily-memos { border-left: 0; border-top: 1px solid rgba(91,135,108,.10); padding: 14px 20px 24px; }
+  .daily-memos { border-left: 0; border-top: 1px solid rgba(91,135,108,.10); padding: 8px 15px 16px; }
   .calendar-view-switch button { min-height: 32px; }
 }
 @media (max-height: 550px) {
