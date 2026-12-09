@@ -46,6 +46,7 @@ const interactionCheck = {
   voiceUploads: [] as { wav: boolean; samples: number }[],
   readerQuestions: [] as unknown[],
   weeklyReviewRequests: [] as unknown[],
+  weeklyConversationRequests: [] as unknown[],
   notifications: [] as unknown[],
 };
 Object.assign(window, { interactionCheck });
@@ -68,7 +69,11 @@ mockIPC(async (command, payload) => {
   }
   if (command === 'generate_weekly_review') {
     interactionCheck.weeklyReviewRequests.push(JSON.parse(String(payload?.context)));
-    return { report: '任务完成\n核对进度。\n\n下周提醒\n准备评审。', modelLabel: '隔离测试模型' };
+    return { report: '## 任务完成\n- **核对进度**。\n\n## 下周提醒\n准备评审。', modelLabel: '隔离测试模型' };
+  }
+  if (command === 'ask_weekly_review') {
+    interactionCheck.weeklyConversationRequests.push(structuredClone(payload));
+    return { answer: '## 建议\n先为评审留出时间。', modelLabel: '隔离测试模型' };
   }
   if (command === 'ask_reader') {
     interactionCheck.readerQuestions.push(structuredClone(payload));

@@ -5,7 +5,6 @@ import { visibleTaskText } from './taskImages';
 import { quadrantNames, type Task } from './types';
 
 export interface WeeklyReviewRecord { source: string; report: string; modelLabel: string; fingerprint?: string }
-export const weeklySourceLimit = 6000;
 export const isReviewProfileId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const periods = { morning: '早上', afternoon: '下午', evening: '晚上' };
 

@@ -63,10 +63,22 @@
 .assistant-day [role=alert], .assistant-day [role=status] { margin-top: 8px; }
 .assistant-day [role=alert] { color: var(--danger-ink); }
 .weekly-review h2 { margin: 0; font-size: 20px; font-weight: 700; }
-.weekly-review textarea { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 9px 11px; font: inherit; resize: vertical; }
-.weekly-review .weekly-source { display: block; font-weight: 600; color: var(--ink-secondary); font-size: 12.5px; }
-.weekly-file { position: relative; display: inline-block; padding: 6px 11px; border: 1px solid var(--border-hairline); border-radius: 8px; background: #ffffff; cursor: pointer; font-size: 12.5px; }
-.weekly-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.weekly-file:focus-within { outline: 2px solid rgba(47, 111, 85, 0.45); }
-.weekly-report { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.68; }
-.weekly-model-note { font-size: 12px; color: var(--ink-muted); }
+.weekly-workspace { max-width: 840px; margin-inline: auto; }
+.weekly-paper, .weekly-conversation { padding: clamp(16px, 4vw, 42px); border: 1px solid var(--border-hairline); border-radius: 6px; background: #fff; }
+.weekly-paper .assistant-day-subhead { align-items: baseline; padding-bottom: 14px; border-bottom: 1px solid var(--border-hairline); margin-bottom: 18px; }
+.weekly-paper .assistant-day-subhead h3 { font-size: 23px; }
+.weekly-paper .assistant-day-subhead p, .weekly-paper .assistant-day-actions span { color: var(--ink-muted); font-size: 12px; }
+.weekly-report, .weekly-thread { overflow-wrap: anywhere; }
+.weekly-report h4, .weekly-answer h4 { margin: 17px 0 6px; font-size: 1.14em; }
+.weekly-report p, .weekly-answer p { margin-bottom: 8px; white-space: pre-wrap; }
+.weekly-document-bullet { position: relative; padding-inline-start: 18px; }
+.weekly-document-bullet::before { content: '•'; position: absolute; inset-inline-start: 3px; }
+.weekly-completions { margin-top: 14px; }
+.weekly-completions summary { cursor: pointer; }
+.weekly-completions ul { padding-inline-start: 20px; overflow-wrap: anywhere; }
+.weekly-conversation { margin-top: 16px; }
+.weekly-conversation form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.weekly-conversation textarea { box-sizing: border-box; width: 100%; resize: vertical; }
+.weekly-question, .weekly-answer { padding-block: 10px; border-bottom: 1px solid var(--border-hairline); }
+.weekly-question p { white-space: pre-wrap; }
+.weekly-thread strong { display: block; margin-bottom: 4px; font-size: 12px; color: var(--ink-muted); }
