@@ -866,10 +866,13 @@ acceptance: try {
     await press('.assistant-day button','保存日报');
     await wait("Object.values(JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyReports??{}).some(t=>t.includes('K317'))");
   });
-  await regression('Weekly review imports a checklist, combines calendar evidence and survives reload', async () => {
+  await regression('Weekly review automatically refreshes and isolates each local profile', async () => {
     const openWeek = () => evaluate("[...document.querySelectorAll('.assistant-navigation button')].find(button=>button.textContent==='每周整理').click()");
     await openWeek();
     await wait("document.querySelector('.weekly-review textarea')");
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviewProfileId");
+    assert.equal(await evaluate('window.interactionCheck.weeklyReviewRequests.length'), 1, 'Opening weekly review starts analysis automatically');
+    const first = await saved();
     assert.equal(await evaluate("[...document.querySelectorAll('.assistant-navigation button')].some(button=>button.textContent==='规划')"), false);
     await evaluate(`(() => {
       const field = document.querySelector('.weekly-file input');
@@ -879,21 +882,55 @@ acceptance: try {
       field.dispatchEvent(new Event('change', {bubbles:true}));
     })()`);
     await wait("document.querySelector('.weekly-review textarea').value.includes('已完成项目复核')");
-    const previous = await saved();
-    await click('.weekly-review button.primary');
+    await wait("Object.values(JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviews??{}).some(item=>item.source.includes('已完成项目复核'))");
+    assert.equal(await evaluate('window.interactionCheck.weeklyReviewRequests.length'), 2);
     await wait("document.querySelector('.weekly-report')?.textContent.includes('下周提醒')");
-    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviews");
     const review = await evaluate('window.interactionCheck.weeklyReviewRequests.at(-1)');
     assert.match(review.补充任务清单, /已完成项目复核/);
-    assert.ok(Array.isArray(review.本周日程) && Array.isArray(review.下周日程));
-    assert.deepEqual((await saved()).tasks, previous.tasks);
-    assert.deepEqual((await saved()).agenda, previous.agenda);
+    assert.ok(!JSON.stringify(review).includes(first.weeklyReviewProfileId));
+    const savedReview = await saved();
+    assert.deepEqual(savedReview.tasks, first.tasks);
+    assert.deepEqual(savedReview.agenda, first.agenda);
     await send('Page.reload');
     await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.assistant-navigation')");
     await openWeek();
     await wait("document.querySelector('.weekly-report')?.textContent.includes('下周提醒')");
     assert.ok(await evaluate("document.querySelector('.weekly-review textarea').value.includes('已完成项目复核')"));
+    await delay(1300);
+    assert.equal(await evaluate('window.interactionCheck.weeklyReviewRequests.length'), 0, 'Unchanged review uses the saved result');
     await screenshot('weekly-review-acceptance');
+    const week = Object.keys(savedReview.weeklyReviews)[0];
+    const priorDay = new Date(Date.parse(week + 'T12:00:00Z') - 7 * 86400000).toISOString().slice(0, 10);
+    const task = (id, text, day) => {
+      const stamp = day+'T10:00:00+08:00';
+      return { id, text, quadrant:'important-not-urgent', completed:true, createdAt:stamp, completedAt:stamp, updatedAt:stamp };
+    };
+    const fresh = { ...savedReview, weeklyReviews:undefined, weeklyReviewProfileId:undefined,
+      tasks:[task('b-current','乙用户本周完成',today)], completedTasks:[{
+        id:'b-history', task:task('b-previous','乙用户历史完成',priorDay), archivedAt:priorDay+'T12:00:00+08:00', archivedDate:priorDay,
+      }], agenda:undefined,
+    };
+    const seed = data => evaluate(`sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(data))})`);
+    const reloadWeek = async () => {
+      await send('Page.reload');
+      await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.assistant-navigation')");
+      await openWeek();
+    };
+    await seed(fresh);
+    await reloadWeek();
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviewProfileId");
+    const second = await saved();
+    const context = await evaluate('window.interactionCheck.weeklyReviewRequests.at(-1)');
+    assert.notEqual(second.weeklyReviewProfileId, first.weeklyReviewProfileId);
+    assert.match(context.本周完成明细[0].title, /乙用户本周完成/);
+    assert.ok(context.近四周本机记录.some(row=>row.已完成任务===1));
+    assert.equal(context.补充任务清单,'');
+    assert.equal(await evaluate("document.querySelector('.weekly-completions li')?.textContent.includes('乙用户本周完成')"), true);
+    await seed({ ...second, tasks:[...second.tasks, task('b-new','乙用户新增完成',today)] });
+    await reloadWeek();
+    await wait("window.interactionCheck.weeklyReviewRequests.length===1");
+    await wait(`JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviews[${JSON.stringify(week)}].fingerprint!==${JSON.stringify(second.weeklyReviews[week].fingerprint)}`);
+    assert.ok((await evaluate('window.interactionCheck.weeklyReviewRequests.at(-1)')).本周完成明细.some(item=>item.title==='乙用户新增完成'));
   });
   const unexpected=errors.filter(e=>!e.includes('Simulated')&&!e.includes('写入失败')&&!e.includes('日程批次保存失败')&&!e.includes('快速记录保存失败'));
   assert.deepEqual(unexpected,[]);

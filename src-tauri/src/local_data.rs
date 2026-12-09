@@ -104,10 +104,18 @@ fn validate(value: &Value) -> Result<(), String> {
     }
     if let Some(weeks) = object.get("weeklyReviews") {
         for (date, review) in weeks.as_object().ok_or("每周整理记录无法读取")? {
-            if !crate::history::valid_date(date) || !["source", "report", "modelLabel"].iter().all(|key| review[*key].is_string()) {
+            let valid_fingerprint = review.get("fingerprint").is_none_or(|value| value.as_str().is_some_and(|hex|
+                hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))));
+            if !crate::history::valid_date(date) || !["source", "report", "modelLabel"].iter().all(|key| review[*key].is_string()) || !valid_fingerprint {
                 return Err("每周整理记录格式错误，停止写入".into());
             }
         }
+    }
+    if let Some(profile) = object.get("weeklyReviewProfileId") {
+        let valid = profile.as_str().is_some_and(|id| id.len() == 36 && id.bytes().enumerate().all(|(index, byte)|
+            if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' }
+            else { byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte) }));
+        if !valid { return Err("本地整理档案无法读取，已停止保存".into()); }
     }
     if let Some(items) = object.get("readingExcerpts") {
         for item in items.as_array().ok_or("阅读摘录格式错误")? {
@@ -138,7 +146,7 @@ fn commit(root: &Path, patch: Value) -> Result<(), String> {
     let before = current.clone();
     let updates = patch.as_object().ok_or("Invalid local patch")?;
     for (key, value) in updates {
-        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "dailyReports", "weeklyReviews", "readingExcerpts", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
+        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "dailyReports", "weeklyReviews", "weeklyReviewProfileId", "readingExcerpts", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
             return Err("Unsupported local data field".into());
         }
         if key == "settings" {

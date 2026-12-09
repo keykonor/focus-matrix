@@ -41,3 +41,6 @@
 .weekly-file:focus-within { outline: 2px solid #315e82; }
 .weekly-report { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .weekly-model-note { font-size: 12px; }
+.weekly-completions { margin-top: 14px; }
+.weekly-completions summary { cursor: pointer; }
+.weekly-completions ul { padding-inline-start: 20px; overflow-wrap: anywhere; }

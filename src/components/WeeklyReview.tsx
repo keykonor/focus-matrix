@@ -1,26 +1,32 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { buildWeeklyReview, shiftReviewDate, weeklySourceLimit, weekStart, type WeeklyReviewRecord } from '../weeklyReview';
+import { buildWeeklyContext, buildWeeklyReview, shiftReviewDate, weeklyContextSignature, weeklySourceLimit, weekStart, type WeeklyReviewRecord } from '../weeklyReview';
 import { readScheduleDocument, scheduleDocumentAccept, validateScheduleDocuments } from '../scheduleDocuments';
 import './assistantDay.css';
 
 type ReviewInput = Omit<Parameters<typeof buildWeeklyReview>[0], 'start'>;
 
-export function WeeklyReview({ saved, onSave, ...input }: ReviewInput & {
+export function WeeklyReview({ active, saved, onSave, today, tasks, archived, agenda }: ReviewInput & {
+  active: boolean;
   saved?: Record<string, WeeklyReviewRecord>;
   onSave: (week: string, record: WeeklyReviewRecord) => Promise<void>;
 }) {
-  const current = weekStart(input.today);
+  const current = weekStart(today);
   const [selected, setSelected] = useState<string>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [pendingReport, setPendingReport] = useState<{ week: string; record: WeeklyReviewRecord }>();
+  const [pendingReports, setPendingReports] = useState<Record<string, WeeklyReviewRecord>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const attempts = useRef(new Map<string, string>());
   const pending = useRef(false);
   const start = selected ?? current;
   const source = drafts[start] ?? saved?.[start]?.source ?? '';
-  const record = pendingReport?.week === start ? pendingReport.record : saved?.[start];
-  const model = buildWeeklyReview({ ...input, start });
+  const unsaved = pendingReports[start];
+  const record = unsaved ?? saved?.[start];
+  const { model, context } = useMemo(() => buildWeeklyContext({ today, tasks, archived, agenda, start }, source),
+    [today, tasks, archived, agenda, start, source]);
+  const hasEvidence = Boolean(source.trim() || model.tasks.length || model.completedItems.length || model.schedule.length || model.nextSchedule.length);
   const changeSource = (text: string) => setDrafts(values => ({ ...values, [start]: text }));
   const run = async (operation: () => Promise<void>) => {
     if (pending.current) return;
@@ -38,23 +44,44 @@ export function WeeklyReview({ saved, onSave, ...input }: ReviewInput & {
     if (next.length > weeklySourceLimit) throw Error(`补充清单超过 ${weeklySourceLimit} 字，请精简后导入。`);
     changeSource(next);
   });
-  const generate = () => run(async () => {
-    const { tasks, schedule, nextSchedule, followUp, ...summary } = model;
-    const short = <T extends { title: string }>(items: T[], limit: number) =>
-      items.slice(0, limit).map(item => ({ ...item, title: item.title.slice(0, 65) }));
-    const context = JSON.stringify({ ...summary, 补充任务清单: source.trim(),
-      本周任务: short(tasks, 28), 本周日程: short(schedule, 27), 下周日程: short(nextSchedule, 20), 待跟进: followUp.slice(0, 10),
-      明细总数: { tasks: tasks.length, schedule: schedule.length, nextSchedule: nextSchedule.length },
+  const saveReport = async (week: string, report: WeeklyReviewRecord) => {
+    await onSave(week, report);
+    setPendingReports(current => {
+      const next = { ...current };
+      delete next[week];
+      return next;
     });
-    const result = await invoke<Pick<WeeklyReviewRecord, 'report' | 'modelLabel'>>('generate_weekly_review', { week: start, context });
+  };
+  const beginReview = useRef<(week: string, input: string, supplemental: string, fingerprint: string) => void>(() => {});
+  beginReview.current = (week, input, supplemental, fingerprint) => void run(async () => {
+    const result = await invoke<Pick<WeeklyReviewRecord, 'report' | 'modelLabel'>>('generate_weekly_review', { week, context: input });
     if (!result?.report?.trim() || typeof result.modelLabel !== 'string') throw Error('模型没有返回可用的复盘，请重试。');
-    const next = { source, report: result.report, modelLabel: result.modelLabel };
-    setPendingReport({ week: start, record: next });
-    await onSave(start, next);
-    setPendingReport(undefined);
+    const next = { source: supplemental, report: result.report, modelLabel: result.modelLabel, fingerprint };
+    setPendingReports(current => ({ ...current, [week]: next }));
+    await saveReport(week, next);
   });
-  const navigate = (date: string) => { setSelected(date); setError(''); };
-  return <section className="assistant-day weekly-review" aria-label="每周整理">
+  const savedFingerprint = saved?.[start]?.fingerprint;
+  useEffect(() => {
+    if (!active || !hasEvidence || busy || unsaved || attempts.current.get(start) === context) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void weeklyContextSignature(context).then(fingerprint => {
+        if (cancelled || pending.current) return;
+        attempts.current.set(start, context);
+        if (fingerprint !== savedFingerprint) beginReview.current(start, context, source, fingerprint);
+      }).catch(() => { if (!cancelled) setError('无法读取复盘缓存，请重试。'); });
+    }, 750);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, hasEvidence, busy, unsaved, start, context, source, savedFingerprint, retry]);
+  useEffect(() => {
+    if (active) setSelected(undefined);
+  }, [active]);
+  const navigate = (date: string) => {
+    attempts.current.delete(date);
+    setSelected(date);
+    setError('');
+  };
+  return <section className="assistant-day weekly-review" aria-label="每周整理" hidden={!active}>
     <header className="assistant-day-heading">
       <div><h2>每周整理</h2><span>{start} 至 {model.end}</span></div>
       <div className="assistant-day-actions">
@@ -70,7 +97,7 @@ export function WeeklyReview({ saved, onSave, ...input }: ReviewInput & {
           {model.counts.unknown > 0 && ` · 完成日期待核对 ${model.counts.unknown} 项`}</p>
         <p>本周日程 {model.schedule.length} 项 · 下周已安排 {model.nextSchedule.length} 项</p>
         <label className="weekly-source">补充任务清单
-          <textarea value={source} maxLength={weeklySourceLimit} disabled={busy} rows={8}
+          <textarea value={source} maxLength={weeklySourceLimit} rows={8}
             placeholder="粘贴本周任务，可附优先级、完成情况和下周要跟进的事项。"
             onChange={event => changeSource(event.target.value)} />
         </label>
@@ -81,24 +108,26 @@ export function WeeklyReview({ saved, onSave, ...input }: ReviewInput & {
               event.currentTarget.value = '';
               if (files.length) void importFiles(files);
             }} /></label>
-          <button type="button" className="primary" disabled={busy || !source.trim() && !model.tasks.length &&
-            !model.schedule.length && !model.nextSchedule.length} onClick={() => void generate()}>
-            {busy ? '处理中…' : source.trim() ? '整理任务清单' : '整理本周记录'}
-          </button>
+          {error && !unsaved && <button type="button" disabled={busy || !hasEvidence} onClick={() => {
+            attempts.current.delete(start);
+            setError('');
+            setRetry(value => value + 1);
+          }}>重试整理</button>}
         </div>
-        <p className="weekly-model-note">整理会使用已接入的模型，优先云端，云端不可用时使用本机模型。</p>
+        <p className="weekly-model-note">打开后自动整理。根据本机记录生成个性化建议，优先使用已接入的云端模型。</p>
         {error && <p role="alert">{error}</p>}
       </section>
       <section>
         <div className="assistant-day-subhead"><h3>本周复盘</h3>
-          {record && <span>{record.modelLabel}{pendingReport?.week === start ? ' · 待保存' : ' · 已保存'}</span>}
+          {busy ? <span role="status">正在整理…</span> : record && <span>{record.modelLabel}{unsaved ? ' · 待保存' : ' · 已保存'}</span>}
         </div>
         {record ? <div className="weekly-report">{record.report}</div> :
-          <p>生成后可查看任务完成、行程侧重点、状态观察、鼓励和下周提醒。</p>}
-        {pendingReport?.week === start && !busy && <button type="button" onClick={() => void run(async () => {
-          await onSave(start, pendingReport.record);
-          setPendingReport(undefined);
-        })}>重试保存</button>}
+          <p>{hasEvidence ? '正在准备复盘。' : '有任务或日程记录后会自动生成复盘。'}</p>}
+        {model.completedItems.length > 0 && <details className="weekly-completions">
+          <summary>全部已完成事项（{model.completedItems.length} 项）</summary>
+          <ul>{model.completedItems.map((item, index) => <li key={index}>{item.date} · {item.kind} · {item.title}</li>)}</ul>
+        </details>}
+        {unsaved && !busy && <button type="button" onClick={() => void run(() => saveReport(start, unsaved))}>重试保存</button>}
       </section>
     </div>
   </section>;

@@ -84,6 +84,8 @@ export default function App() {
       window.removeEventListener('resize', updateWindowMode);
     };
   }, []);
+  const [weekOpened, setWeekOpened] = useState(false);
+  const [weeklyReviewProfileId, setWeeklyReviewProfileId] = useState<string>();
   const [weeklyReviews, setWeeklyReviews] = useState<AppData['weeklyReviews']>();
   const [dailyReports, setDailyReports] = useState<AppData['dailyReports']>();
   const [readingExcerpts, setReadingExcerpts] = useState<AppData['readingExcerpts']>();
@@ -113,7 +115,7 @@ export default function App() {
   const storeRef = useRef<LocalDataStore | null>(null);
   const updatingRef = useRef(false);
   const rolloverGuard = useRef<string | null>(null);
-  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
+  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, weeklyReviewProfileId, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closingRef = useRef(false);
@@ -132,7 +134,7 @@ export default function App() {
   const protectInteraction = (event: SyntheticEvent) => {
     if (!canEdit()) { event.preventDefault(); event.stopPropagation(); }
   };
-  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
+  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, weeklyReviewProfileId, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
 
   const flushSave = useCallback(async (forUpdate = false, allowRollover = true) => {
     if (restoringRef.current || (updatingRef.current && !forUpdate)) return false;
@@ -230,7 +232,7 @@ export default function App() {
       setTasks(data.tasks);
       setSettings(data.settings);
       setDailyMemos(data.dailyMemos);
-      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setWeeklyReviews(data.weeklyReviews); setReadingExcerpts(data.readingExcerpts);
+      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setWeeklyReviews(data.weeklyReviews); setWeeklyReviewProfileId(data.weeklyReviewProfileId); setReadingExcerpts(data.readingExcerpts);
       setDailyMemoSchedules(data.dailyMemoSchedules);
       setAgenda(data.agenda);
       setSyncMarks(data.syncMarks??{});
@@ -434,7 +436,7 @@ export default function App() {
     try {
       await operation;
       dataRef.current = next;
-      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setWeeklyReviews(next.weeklyReviews); setSaveError(false);
+      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setWeeklyReviews(next.weeklyReviews); setWeeklyReviewProfileId(next.weeklyReviewProfileId); setSaveError(false);
     } catch (error) {
       setSaveError(true); logError('日程批次保存失败', error);
       throw new Error('写入失败，请检查本地存储后重试。');
@@ -604,6 +606,7 @@ export default function App() {
   const go = (view: 'today' | 'week' | 'report') => {
     if (!canEdit()) return;
     setImportOpen(false);
+    if (view === 'week') setWeekOpened(true);
     setSection(view);
     if (view === 'today') setCalendarOnly(false);
     else setDayDate(captureDate);
@@ -701,10 +704,11 @@ export default function App() {
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>
     {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader active={section === 'reader' && !importOpen} expanded={splitView} today={today} onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
-    {!importOpen && section === 'week' && <WeeklyReview today={today} tasks={tasks} archived={completedTasks}
+    {weekOpened && <WeeklyReview active={!importOpen && section === 'week'} today={today} tasks={tasks} archived={completedTasks}
       agenda={agenda} saved={weeklyReviews} onSave={async (week, record) => {
         const current = dataRef.current;
-        await commitAgenda({ ...current, weeklyReviews: { ...current.weeklyReviews, [week]: record } });
+        await commitAgenda({ ...current, weeklyReviewProfileId: current.weeklyReviewProfileId ?? crypto.randomUUID(),
+          weeklyReviews: { ...current.weeklyReviews, [week]: record } });
       }} />}
     {!importOpen && section === 'report' && <AssistantDay date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
       agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} onDateChange={setDayDate}

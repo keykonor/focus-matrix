@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWeeklyReview, weekStart } from './weeklyReview';
+import { buildWeeklyContext, buildWeeklyReview, weekStart } from './weeklyReview';
 import { EMPTY_AGENDA, type CalendarEvent } from './agenda';
 import type { Task } from './types';
 
@@ -34,5 +34,24 @@ describe('weekly review evidence', () => {
     expect(model.schedule.map(item => item.title)).toEqual(['本周例会']);
     expect(model.nextSchedule.map(item => item.title)).toEqual(['下周评审']);
     expect(model.counts).toEqual({ total: 3, completed: 1, unknown: 1, pending: 1 });
+  });
+
+  it('sends all ordinary-sized completions and personalizes from ISO weeks of local evidence', () => {
+    const completedAt = '2026-12-08T10:00:00+08:00';
+    const tasks = Array.from({ length: 40 }, (_, index) => task(`已完成 ${index}`, completedAt, completedAt));
+    const previous = task('上周完成的任务', '2026-12-02T10:00:00+08:00', '2026-12-02T17:00:00+08:00');
+    const input = { start: weekStart(date), today: date, tasks: [...tasks, previous], archived: [], agenda: {
+      ...EMPTY_AGENDA, events: [
+        { ...event('已关联', '2026-12-08', tasks[0].id), completed: true, completedAt },
+        { ...event('独立已完成', '2026-12-08'), completed: true, completedAt },
+        event('上周例会', '2026-12-02'),
+      ],
+    } };
+    const { model, context } = buildWeeklyContext(input, '');
+    const payload = JSON.parse(context);
+    expect(model.completedItems).toHaveLength(41);
+    expect(payload.本周完成明细).toHaveLength(41);
+    expect(payload.近四周本机记录).toMatchObject([{ 周起始: '2026-11-30', 已完成任务: 1, 日程时段分布: { 下午: 1 } }]);
+    expect(JSON.parse(buildWeeklyContext({ ...input, tasks: [], agenda: EMPTY_AGENDA }, '').context).近四周本机记录).toEqual([]);
   });
 });
