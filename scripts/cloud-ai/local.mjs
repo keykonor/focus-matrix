@@ -6,11 +6,11 @@ const allTasks = ['text','document','ocr'];
 const commonModel = { enabled:true, tasks:allTasks, max_input:100000, max_output:4096 };
 const systemModels = [
   { ...commonModel, id:'glm-5.3-flash', label:'GLM-5.3-Flash', provider:'zhipu', upstream:'glm-5.3-flash',
-    reasoning:'low', input_price:0.8, output_price:2.8, latency_ms:6500 },
+    input_price:0.8, output_price:2.8, latency_ms:6500 },
   { ...commonModel, id:'glm-5.3-flashx', label:'GLM-5.3-FlashX', provider:'zhipu', upstream:'glm-5.3-flashx',
-    reasoning:'low', input_price:2, output_price:7, latency_ms:4000 },
+    input_price:2, output_price:7, latency_ms:4000 },
   { ...commonModel, id:'deepseek-flash', label:'DeepSeek V4.1 Flash', provider:'deepseek', upstream:'deepseek-flash',
-    reasoning:'disabled', input_price:2, output_price:8, latency_ms:5500, paid_allowed:true },
+    input_price:2, output_price:8, latency_ms:5500 },
 ];
 
 async function readJson(path, defaults) {
@@ -18,20 +18,7 @@ async function readJson(path, defaults) {
   catch (error) { if (error.code === 'ENOENT') return defaults; throw error; }
 }
 
-async function deepSeekBalance() {
-  const key = process.env.DEEPSEEK_API_KEY;
-  if (!key) return { CNY:0, USD:0 };
-  try {
-    const response = await fetch('https://api.deepseek.com/user/balance',{ redirect:'error',
-      headers:{ Authorization:'Bearer ' + key }, signal:AbortSignal.timeout(5000) });
-    if (!response.ok) return {};
-    const data = await response.json();
-    if (!data.is_available) return {};
-    return Object.fromEntries(data.balance_infos.map(balance => [balance.currency, Number(balance.total_balance)]));
-  } catch { return {}; }
-}
-
-async function localAiStore(directory, selection) {
+async function localAiStore(directory) {
   const configPath = join(directory,'models.json');
   const statsPath = join(directory,'usage.json');
   const configuration = await readJson(configPath,{});
@@ -39,21 +26,19 @@ async function localAiStore(directory, selection) {
   const packs = configuration.packs ?? [];
   const usage = await readJson(statsPath,{ models:{}, used:{}, monthly:{} });
   const month = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(Date.now());
-  const paidBudget = configuration.monthlyBudgetCny ?? 5;
-  if (!Array.isArray(models) || !Array.isArray(packs) || !Number.isFinite(paidBudget) || paidBudget < 0) {
+  const paidBudget = configuration.monthlyBudgetCny ?? Infinity;
+  if (!Array.isArray(models) || !Array.isArray(packs) || typeof paidBudget !== 'number' || paidBudget < 0) {
     throw Error('Invalid local AI configuration');
   }
-  const balance = selection !== 'recommended' && models.some(model => model.enabled && model.provider === 'deepseek' &&
-    (!selection || selection === model.id)) ? await deepSeekBalance() : {};
   const supported = models.filter(model => ['zhipu','deepseek'].includes(model.provider) &&
     typeof model.id === 'string' && modelIdPattern.test(model.id) && model.id !== 'recommended' && model.id !== 'local' &&
     typeof model.label === 'string' && model.label.length <= 80 && typeof model.upstream === 'string' &&
     Array.isArray(model.tasks) && Number.isInteger(model.max_output) && model.max_output >= 300 && model.max_output <= 16000 &&
-    model.input_price >= 0 && model.output_price >= 0 && ['low','disabled'].includes(model.reasoning));
+    model.input_price >= 0 && model.output_price >= 0);
   const catalog = supported.map(model => {
     const recent = usage.models[model.id];
-    return { ...model, paid_allowed: model.provider === 'deepseek' && model.paid_allowed &&
-        (balance.CNY > 0 || balance.USD > 0) && (usage.monthly[month] ?? 0) < paidBudget,
+    return { ...model, paid_allowed:model.paid_allowed !== false && (usage.monthly[month] ?? 0) < paidBudget,
+      max_tokens:configuration.models || Number.isFinite(paidBudget) || model.paid_allowed === false ? model.max_output : undefined,
       ...(recent?.latency ? { latency_ms:recent.latency } : {}),
       unavailable_until:recent?.retryAt ?? 0,
     };
@@ -76,8 +61,7 @@ async function localAiStore(directory, selection) {
       if (model.pack) {
         usage.used[model.pack.id] = (usage.used[model.pack.id] ?? 0) + model.reserved;
       } else {
-        const withinBalance = balance.CNY > model.cost || (balance.USD > 0 && balance.USD * 6 > model.cost);
-        if (!withinBalance || (usage.monthly[month] ?? 0) + model.cost > paidBudget) return;
+        if ((usage.monthly[month] ?? 0) + model.cost > paidBudget) return;
         usage.monthly = { [month]:(usage.monthly[month] ?? 0) + model.cost };
       }
       await persist();
@@ -107,7 +91,7 @@ let raw = '';
 for await (const chunk of process.stdin.setEncoding('utf8')) raw += chunk;
 try {
   const request = JSON.parse(raw);
-  const store = await localAiStore(process.env.FOCUS_MATRIX_AI_DIRECTORY, request.selection);
+  const store = await localAiStore(process.env.FOCUS_MATRIX_AI_DIRECTORY);
   const routes = createAiRoutes(store,request.instructions);
   const response = request.action === 'models' ? await routes.models() : await routes.extract(request);
   process.stdout.write(JSON.stringify(response));

@@ -4,7 +4,7 @@ import { expandScheduleLinks } from '../scheduleLinks';
 import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
-import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewVisionEvents, screenshotSources } from '../chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewCloudEvents, previewVisionEvents, screenshotSources } from '../chatExtraction';
 import { localDateKey } from '../calendarModel';
 import { EMPTY_AGENDA, type AgendaData } from '../agenda';
 import { findImportConflicts, type ImportConflictRow } from '../importConflicts';
@@ -249,7 +249,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           const imageData = await encodeChatImages(queued, signal);
           const result = await infer(chunks[0]?.text ?? '', 'ocr', true, imageData);
           if (!current()) return;
-          const { entries, excerpts } = previewVisionEvents(result.output, chunks[0]?.text ?? '', queued.length, reference, referenceTime);
+          const { entries, excerpts } = previewVisionEvents(result.output);
           collected.push(...entries);
           rawSource = [source.trim(), excerpts].filter(Boolean).join('\n\n');
           updateSnapshot();
@@ -292,7 +292,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
             result = await infer(chunk.text, kind, false);
           }
           if (!current()) return;
-          collected.push(...previewChatEvents(result.output, chunk.text, reference, referenceTime));
+          collected.push(...(cloud ? previewCloudEvents(result.output) : previewChatEvents(result.output, chunk.text, reference, referenceTime)));
           if (result.modelLabel) usedModels.add(result.modelLabel);
         } catch (cause) {
           if (!current()) return;
@@ -740,7 +740,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           <option value="windows">Windows 本机听写</option>
         </select></label>
         <p>{voiceProvider === 'deepseek' ? '录音结束后上传到 DeepSeek 转写，按音频时长计费。' : 'Windows 听写在本机转写录音。'} 单次录音最多 120 秒。</p>
-        {model !== 'local' && <p>云端提取会将正文、截图及语音转写文字发给所选模型。选择本机千问可在本机处理截图和文字。</p>}
+        {model !== 'local' && <p>云端提取将本批正文和截图发给所选模型。</p>}
         <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
         <p>Enter 提取，Shift+Enter 换行。标准版首次使用本机千问需安装并启动 Ollama，再下载模型。</p>
         {incomplete > 0 && <p>请补齐所选事项的日期和时间，或取消选择。</p>}

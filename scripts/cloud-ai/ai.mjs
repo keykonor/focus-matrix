@@ -20,7 +20,7 @@ export function rankModels(models, packs, { task, inputTokens, now, available, v
         model.max_input < inputTokens || Number(model.unavailable_until) > now) continue;
     const reserved = inputTokens + model.max_output;
     const pack = packs.filter(pack => pack.provider === model.provider && pack.model_ids.includes(model.id) &&
-      Number(pack.remaining_tokens) >= reserved && Number(pack.expires_at) > now + 55_000)
+      Number(pack.remaining_tokens) >= reserved && Number(pack.expires_at) > now)
       .sort((a,b) => Number(a.expires_at) - Number(b.expires_at))[0];
     if (!pack && !model.paid_allowed) continue;
     const tier = (pack ? 0 : 2) + (model.provider === 'zhipu' ? 0 : 1);
@@ -45,24 +45,21 @@ export function completionRequest(model, input, instructions) {
       { role:'user', content },
     ],
     stream:false,
-    response_format:{ type:'json_object' },
-    max_tokens:model.max_output,
-    thinking:{ type:model.reasoning === 'disabled' ? 'disabled' : 'enabled' },
-    ...(model.reasoning === 'low' ? { reasoning_effort:'low' } : {}),
+    ...(model.max_tokens === undefined ? {} : { max_tokens:model.max_tokens }),
   };
 }
 
-function eventObject(value, imageCount) {
-  if (typeof value !== 'string' || !value.trim() || Buffer.byteLength(value) > 64000) return null;
-  try {
-    const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed?.events) || parsed.events.length > 24 || parsed.events.some(event =>
-      !['event','deadline'].includes(event?.kind) || typeof event.title !== 'string' || !event.title.trim())) return null;
-    if (imageCount && (!Array.isArray(parsed.imageSources) || parsed.imageSources.length !== imageCount ||
-      parsed.imageSources.some(text => typeof text !== 'string' || text.length > 12000) ||
-      !parsed.imageSources.some(text => text.trim()))) return null;
-    return parsed;
-  } catch { return null; }
+function eventObject(value) {
+  if (typeof value !== 'string') return null;
+  const blocks = [...value.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+  for (const json of [value, ...blocks.map(block => block[1])]) {
+    try {
+      const parsed = JSON.parse(json);
+      if (Array.isArray(parsed)) return { events:parsed };
+      if (Array.isArray(parsed?.events)) return parsed;
+    } catch { /* Try the next JSON block. */ }
+  }
+  return null;
 }
 
 const result = (status, body) => ({ status, body });
@@ -100,7 +97,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     const inputTokens = Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(instructions) + 256 + (images?.length ?? 0) * 4096;
     const choices = rankModels(catalog,packs,{ task,inputTokens,now,available,vision })
       .filter(model => selection === 'recommended' ? model.provider === 'zhipu' : model.id === selection);
-    const deadline = now + 52_000;
+    const deadline = now + 110_000;
     let failure;
     let attempts = 0;
     const aggregateUsage = {prompt_tokens:0,completion_tokens:0,total_tokens:0};
@@ -117,7 +114,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
       try {
         const source = providers[model.provider];
         const response = await fetcher(source.endpoint,{
-          method:'POST', redirect:'error', signal:AbortSignal.timeout(Math.min(24_000,remaining-1000)),
+          method:'POST', redirect:'error', signal:AbortSignal.timeout(Math.min(80_000,remaining-1000)),
           headers:{ Authorization:'Bearer ' + env[source.key].trim(), 'Content-Type':'application/json' },
           body:JSON.stringify(completionRequest(model,input,instructions)),
         });
@@ -128,7 +125,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
           if (usage) for (const key of Object.keys(aggregateUsage)) {
             if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) aggregateUsage[key] += usage[key];
           }
-          if (body.choices?.[0]?.finish_reason === 'stop') events = eventObject(body.choices[0].message?.content,images?.length);
+          events = eventObject(body.choices?.[0]?.message?.content);
           if (!events) status = 502;
         } else {
           await response.body?.cancel();

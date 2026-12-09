@@ -1,9 +1,23 @@
 import { splitScheduleText, mergeSchedulePreviews, scheduleBatches } from './scheduleText';
 import { describe, expect, it } from 'vitest';
-import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewVisionEvents } from './chatExtraction';
+import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewCloudEvents, previewVisionEvents } from './chatExtraction';
 import { confirmChatEntry } from './chatImport';
 
 describe('local model chat extraction', () => {
+  it('uses the cloud model’s valid calendar fields directly, including inferred fields without a quote', () => {
+    const output = JSON.stringify({ events: [
+      { title:'会议', date:'2026-12-10', time:'13:15', end:'14:30', remindMinutes:12, repeat:'weekly', location:'东厅' },
+      { kind:'deadline', title:'交材料', dateStatus:'ambiguous', date:'2026-12-11' },
+      { title:'待补', date:'2026-02-31', time:'25:70' },
+      null,
+    ] });
+    expect(previewCloudEvents(output)).toMatchObject([
+      { text:'会议 · 地点 东厅', date:'2026-12-10', hour:13, minute:15, endTime:'14:30', remindMinutes:12, repeat:'weekly' },
+      { text:'交材料', deadline:true, date:undefined, ambiguousDate:true },
+      { text:'待补', date:undefined, hour:undefined },
+    ]);
+    expect(previewVisionEvents(output).entries).toEqual(previewCloudEvents(output));
+  });
   it('applies a shared tomorrow to the morning, afternoon and evening in the same sentence', () => {
     const source = '我明天上午要去取资料一趟，下午上英语课，晚上要去参加讲座';
     const output = JSON.stringify({ events: [
@@ -49,18 +63,18 @@ describe('local model chat extraction', () => {
     expect(JSON.parse(buildChatExtractionInput('12月12日 15:00 开会','2026-12-06')).calendar).toEqual([]);
   });
 
-  it('validates visual evidence, calculates dates and marks ambiguous dates', () => {
+  it('shows visual evidence, retains the model’s dates and marks ambiguity', () => {
     const response = JSON.stringify({
       imageSources:['12月12日 15:00开会，提前15分钟提醒\n12月13日或14日 09:00参观'],
-      events:[{kind:'event',title:'开会',date:'2026-12-06',source:'12月12日 15:00开会，提前15分钟提醒'},
+      events:[{kind:'event',title:'开会',date:'2026-12-12',time:'15:00',remindMinutes:15,source:'12月12日 15:00开会，提前15分钟提醒'},
         {kind:'event',title:'参观',date:'2026-12-13',dateStatus:'ambiguous',source:'12月13日或14日 09:00参观'}],
     });
-    const { entries, excerpts } = previewVisionEvents(response,'',1,'2026-12-06');
+    const { entries, excerpts } = previewVisionEvents(response);
     expect(excerpts).toContain('提前15分钟提醒');
     expect(entries[0]).toMatchObject({date:'2026-12-12',hour:15,remindMinutes:15});
     expect(confirmChatEntry(entries[0])).toMatchObject({remindMinutes:15});
     expect(entries[1]).toMatchObject({ambiguousDate:true,date:undefined});
-    expect(() => previewVisionEvents('{"events":[]}', '', 1, '2026-12-06')).toThrow();
+    expect(previewVisionEvents('{"events":[]}')).toEqual({ entries:[], excerpts:'' });
   });
 
   it('groups small documents into one request while preserving independent source evidence', () => {

@@ -535,8 +535,7 @@ try {
     await evaluate("sessionStorage.setItem('chat-check-cloud-model', '1')");
     await click('.import-button');
     await wait("document.querySelector('.chat-model-select').value === 'recommended'");
-    const visualResult = { events:[{kind:'deadline',title:'初稿',source:'初稿 ddl 11月16日晚十二点'}],
-      imageSources:['初稿 ddl 11月16日晚十二点'] };
+    const visualResult = { events:[{kind:'deadline',title:'初稿',date:'2026-11-17',time:'00:00'}] };
     await evaluate(`(async () => {
       sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify(visualResult))});
       const canvas = document.createElement('canvas'); canvas.width=294; canvas.height=51;
@@ -628,7 +627,7 @@ try {
     const previous = await saved();
     const date = '2026-12-09';
     const stamp = '2026-12-06T00:00:00.000Z';
-    const events = [...previous.agenda.events,
+    const events = [
       { id: 'conflict-event', date, period: 'afternoon', startTime: '14:45', endTime: '15:15', text: '已有项目例会，需同步工程进度和验收安排', completed: false, createdAt: stamp, updatedAt: stamp },
       { id: 'non-conflict-event', date, period: 'afternoon', startTime: '16:00', endTime: '17:00', text: '紧邻其他项目安排', completed: false, createdAt: stamp, updatedAt: stamp }];
     const seed = { ...previous, agenda: { ...previous.agenda, events }, dailyMemoSchedules: { ...previous.dailyMemoSchedules, [date]: { mode: 'periods', hours: [15], notes: {} } } };

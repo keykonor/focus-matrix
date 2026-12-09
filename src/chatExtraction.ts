@@ -37,14 +37,51 @@ export function screenshotSources(text: string, screenshots: string[]) {
     .filter(Boolean).join('\n\n');
 }
 
-export function previewVisionEvents(output: string, source: string, imageCount: number, reference: string, referenceTime?: string) {
-  const { imageSources } = JSON.parse(output) as { imageSources?: unknown };
-  if (!Array.isArray(imageSources) || imageSources.length !== imageCount ||
-    imageSources.some(text => typeof text !== 'string' || text.length > 12000) || !imageSources.some(text => text.trim())) {
-    throw Error('云端没有返回可核对的截图内容。');
-  }
-  return { excerpts: screenshotSources('', imageSources),
-    entries: previewChatEvents(output, screenshotSources(source, imageSources.map(normalizeScreenshotText)), reference, referenceTime) };
+function readCloudEvents(output: string): { events: unknown[]; imageSources?: unknown } {
+  const result = JSON.parse(output);
+  if (!Array.isArray(result?.events)) throw Error('云端模型没有返回可预览的事项。');
+  return result;
+}
+
+function cloudEntries(events: unknown[]): ChatPreview[] {
+  return events.flatMap((value): ChatPreview[] => {
+    if (!value || typeof value !== 'object') return [];
+    const event = value as Record<string, unknown>;
+    const title = typeof event.title === 'string' ? event.title.trim() : '';
+    if (!title) return [];
+    const time = clock(field(event.time, 16).replace(/^\d:/, '0$&'));
+    const proposedEnd = clock(field(event.end, 16).replace(/^\d:/, '0$&'));
+    const hour = time === undefined ? undefined : Number(time.slice(0, 2));
+    const deadline = event.kind === 'deadline';
+    const allDay = !deadline && !time && (event.allDay === true || /^全天/.test(title));
+    const ambiguousDate = event.dateStatus === 'ambiguous';
+    const period = event.period === 'morning' || event.period === 'afternoon' || event.period === 'evening' ? event.period : undefined;
+    const reminder = event.remindMinutes;
+    const location = field(event.location, 200);
+    const address = field(event.address, 200);
+    const preparation = field(event.preparation, 360);
+    return [{
+      text:[title, location && '地点 ' + location, address && '地址 ' + address, preparation && '准备 ' + preparation].filter(Boolean).join(' · '),
+      date:!ambiguousDate && typeof event.date === 'string' && isDateKey(event.date.trim()) ? event.date.trim() : undefined,
+      period:hour === undefined ? (allDay ? undefined : period) : chatPeriodForHour(hour),
+      hour, minute:time === undefined ? undefined : Number(time.slice(3)),
+      endTime:time && !deadline && proposedEnd !== time ? proposedEnd : undefined,
+      deadline, ...(allDay && { allDay }), ...(ambiguousDate && { ambiguousDate }),
+      remindMinutes:typeof reminder === 'number' && Number.isInteger(reminder) && reminder >= 0 && reminder <= 1440 ? reminder : undefined,
+      repeat:event.repeat === 'daily' || event.repeat === 'weekly' ? event.repeat : undefined,
+      sourceText:typeof event.source === 'string' ? event.source.trim() || undefined : undefined,
+    }];
+  });
+}
+
+export function previewCloudEvents(output: string) {
+  return cloudEntries(readCloudEvents(output).events);
+}
+
+export function previewVisionEvents(output: string) {
+  const { events, imageSources } = readCloudEvents(output);
+  const excerpts = Array.isArray(imageSources) ? screenshotSources('', imageSources.map(text => typeof text === 'string' ? text : '')) : '';
+  return { excerpts, entries:cloudEntries(events) };
 }
 
 function field(value: unknown, limit: number): string {

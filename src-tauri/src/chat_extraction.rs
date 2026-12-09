@@ -14,9 +14,8 @@ const READER_PROMPT: &str = "你是知序的阅读助手。用中文直接回答
 static EXTRACTION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 static ACTIVE_REQUEST: Mutex<Option<(String, tokio::task::AbortHandle)>> = Mutex::new(None);
 
-pub(crate) fn schedule_prompt(kind: &str, vision: bool) -> String {
+fn schedule_prompt(kind: &str) -> String {
     let guidance = match kind {
-        "ocr" if vision => "按图序返回 imageSources 字符串数组，图片一张对应一项。逐字保留可辨认的日程、日期标题、表头、原消息时间及相关行，用换行保留顺序。只转写相关内容，若无相关内容可用空串。不可辨字或截断处留空。多个日期栏和事项行逐一对应。",
         "ocr" => "识别 OCR 的版式标记和日期标题。议程或课程表逐行处理，日期只应用于对应分组，起止时间和会场只取对应行。全天签到与早餐单列。",
         "document" => "按【文档 …】区分独立材料，表格逐行匹配日期、时段和会场。文件名和表头不是事项。",
         "voice" => "识别中文口语时刻与提醒。用户在同一句明确自我更正时用更正后的表述，引文保留更正和关联事项。区分说话停顿和事项边界。",
@@ -204,7 +203,7 @@ async fn run_extraction(
 async fn request_events(input: String, kind: &str) -> Result<String, String> {
     let schema: Value = serde_json::from_str(include_str!("chat_extraction_schema.json").trim_start_matches('\u{feff}'))
         .map_err(|_| "本地事项格式不可用。")?;
-    request_chat(&schedule_prompt(kind, false), input, Some(schema)).await
+    request_chat(&schedule_prompt(kind), input, Some(schema)).await
 }
 
 fn reader_input(question: &str, context: &str) -> Result<String, String> {

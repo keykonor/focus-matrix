@@ -7,6 +7,7 @@ const RUNNER: &str = concat!(
     include_str!("../../scripts/cloud-ai/ai.mjs"), "\n",
     include_str!("../../scripts/cloud-ai/local.mjs")
 );
+const PROMPT: &str = "请理解材料并提取适合导入日历的事项。reference 和 referenceTime 是当前参考日期和时分，calendar 是星期日期对照。用 JSON 给出 events，包含标题 title，可附 kind（event 或 deadline）、date（YYYY-MM-DD）、time 和 end（HH:mm）、period（morning、afternoon 或 evening）、location、address、preparation、remindMinutes、repeat（daily 或 weekly）、dateStatus（ambiguous）和原文 source。全天可用 allDay。图片可附 imageSources 转写。";
 
 #[cfg(windows)]
 pub(crate) fn user_key(name: &str) -> Option<String> {
@@ -55,7 +56,7 @@ async fn call_runner(directory: &Path, request: Value) -> Result<Value, String> 
     let mut child = command.spawn().map_err(|_| "无法启动云端模型连接。")?;
     let mut stdin = child.stdin.take().ok_or("无法传递模型参数。")?;
     let request = serde_json::to_vec(&request).map_err(|_| "模型参数格式无效。")?;
-    let output = tokio::time::timeout(Duration::from_secs(65), async move {
+    let output = tokio::time::timeout(Duration::from_secs(125), async move {
         stdin.write_all(&request).await?;
         drop(stdin);
         child.wait_with_output().await
@@ -83,9 +84,8 @@ pub async fn get_cloud_chat_models(app: tauri::AppHandle) -> Result<Value, Strin
 
 pub async fn extract(directory: &Path, selection: String, task: String, input: String) -> Result<String, String> {
     let input: Value = serde_json::from_str(&input).map_err(|_| "提取正文格式无效。")?;
-    let instructions = crate::chat_extraction::schedule_prompt(&task, input["images"].is_array());
     let reply = call_runner(directory, json!({
-        "action":"extract", "selection":selection, "task":task, "input":input, "instructions":instructions,
+        "action":"extract", "selection":selection, "task":task, "input":input, "instructions":PROMPT,
     })).await?;
     Ok(reply.to_string())
 }

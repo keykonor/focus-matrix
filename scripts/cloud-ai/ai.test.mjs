@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAiRoutes, completionRequest, rankModels } from './ai.mjs';
 
@@ -32,15 +36,14 @@ test('prefers the validated vision model for screenshots in the same eligible re
   assert.equal(rankModels([{...catalog[0],quality:{vision:2}},catalog[1]],[gift],task)[0].id,glm.id);
 });
 
-test('uses the minimum supported reasoning and requests structured output', () => {
+test('uses each provider’s defaults without forcing reasoning, format or output length', () => {
   const prompt = { reference:'2026-12-05', calendar:[], source:'12 月 8 日开会' };
   const zhipuBody = completionRequest(glm,prompt,'提取日程 JSON');
   const deepseekBody = completionRequest(deepseek,prompt,'提取日程 JSON');
-  assert.deepEqual(zhipuBody.thinking,{type:'enabled'});
-  assert.equal(zhipuBody.reasoning_effort,'low');
-  assert.deepEqual(deepseekBody.thinking,{type:'disabled'});
-  assert.equal(deepseekBody.reasoning_effort,undefined);
-  assert.deepEqual(deepseekBody.response_format,{type:'json_object'});
+  for (const body of [zhipuBody,deepseekBody]) {
+    assert.deepEqual(Object.keys(body).sort(),['messages','model','stream']);
+  }
+  assert.equal(completionRequest({...deepseek, max_tokens:8000},prompt,'提取日程').max_tokens,8000);
   assert.deepEqual(JSON.parse(deepseekBody.messages[1].content),prompt);
 });
 
@@ -55,7 +58,7 @@ test('one vision request carries the image separately and accounts for actual us
   }, '提取日程 JSON', {ZHIPUAI_API_KEY:'synthetic'}, async (_, request) => {
     attempts.push(JSON.parse(request.body));
     return Response.json({usage:{prompt_tokens:90,completion_tokens:35,total_tokens:125},
-      choices:[{finish_reason:'stop',message:{content:'{"events":[],"imageSources":["庆祝横幅"]}'}}]});
+      choices:[{finish_reason:'stop',message:{content:'识别结果如下：\n```json\n{"events":[{"title":"培训"}]}\n```'}}]});
   });
   const reply = await routes.extract({selection:'recommended',task:'ocr',input});
   assert.equal(reply.status,200);
@@ -65,6 +68,7 @@ test('one vision request carries the image separately and accounts for actual us
   assert.equal(attempts[0].messages[1].content[1].image_url.url,images[0]);
   assert.equal(reply.body.usage.total_tokens,125);
   assert.equal(reply.body.attempts,1);
+  assert.deepEqual(JSON.parse(reply.body.output),{events:[{title:'培训'}]});
   const rejected = await routes.extract({selection:'recommended',task:'ocr',input:{...input,images:['https://example.org/private.png']}});
   assert.equal(rejected.status,400);
   assert.equal(attempts.length,1);
@@ -116,4 +120,26 @@ test('the recommendation never sends text to DeepSeek when Zhipu has no eligible
     selection:'recommended',task:'text',input:{ reference:'2026-12-05', calendar:[], source:'下周开会。' },
   });
   assert.match(reply.body.error,/智谱/);
+});
+
+test('local runner sends directly to the selected provider without registered quota or balance probing', async () => {
+  const directory = await mkdtemp(join(tmpdir(),'focus-ai-direct-'));
+  try {
+    const sources = await Promise.all(['ai.mjs','local.mjs'].map(name => readFile(new URL(name,import.meta.url),'utf8')));
+    const fetch = `globalThis.fetch = async (url, request) => {
+      const body = JSON.parse(request.body);
+      if (!url.endsWith('/chat/completions') || 'max_tokens' in body) throw Error('Expected direct model request');
+      return Response.json({choices:[{message:{content:JSON.stringify({events:[{title:body.model}]})}}]});
+    };`;
+    const extract = selection => JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',[fetch,...sources].join('\n')],{
+      input:JSON.stringify({ action:'extract',selection,task:'text',instructions:'提取日程',
+        input:{reference:'2026-12-09',calendar:[],source:'一条合成的安排。'} }),
+      env:{...process.env,FOCUS_MATRIX_AI_DIRECTORY:directory,ZHIPUAI_API_KEY:'fixture',DEEPSEEK_API_KEY:'fixture'},
+      encoding:'utf8',timeout:5000,
+    }));
+    assert.equal(extract('recommended').body.modelId,glm.id);
+    assert.equal(extract(deepseek.id).body.modelId,deepseek.id);
+    await writeFile(join(directory,'models.json'),'{"monthlyBudgetCny":0}');
+    assert.equal(extract(deepseek.id).status,503);
+  } finally { await rm(directory,{recursive:true,force:true}); }
 });
