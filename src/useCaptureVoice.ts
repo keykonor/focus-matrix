@@ -65,7 +65,7 @@ export function useCaptureVoice(open: boolean, onTranscript: (text: string) => v
   }
 
   async function finish(current: Recording) {
-    if (recording.current !== current || current.finishing) return;
+    if (recording.current !== current || current.finishing || current.controller.signal.aborted) return;
     current.finishing = true;
     window.clearTimeout(current.timer);
     setStage('transcribing');

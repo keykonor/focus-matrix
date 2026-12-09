@@ -82,6 +82,23 @@ acceptance: try {
     await wait(`document.querySelector(${JSON.stringify(selector)})?.disabled === false`);
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   };
+  const capturePointer = async (hold = 0, movement = 0) => {
+    const { x, y } = await evaluate(`(() => {
+      const input = document.querySelector('#capture-input');
+      input.scrollIntoView({ block: 'nearest' });
+      const rect = input.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    if (movement) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + movement, y, buttons: 1 });
+    if (hold) await delay(hold);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + movement, y, button: 'left', clickCount: 1 });
+  };
+  const startCaptureVoice = async () => {
+    await wait("document.querySelector('.capture-panel select[aria-label=语音转写方式]')?.disabled === false");
+    await capturePointer(700);
+    await wait("document.querySelector('.capture-stop-recording')");
+  };
   const key = async (name, code, modifiers = 0) => {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code, modifiers, ...(name==='Enter'?{text:'\r'}:{}) });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code, modifiers });
@@ -133,7 +150,7 @@ acceptance: try {
     await click('.chat-reopen-source');
     assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月9日15:00布局验收');
     await click('.chat-heading-actions button:first-child');
-    assert.ok(await evaluate("document.querySelector('.capture-panel .chat-voice-action')?.getClientRects().length && !document.querySelector('.capture-panel input[type=file]')"));
+    assert.ok(await evaluate("document.querySelector('#capture-input')?.getClientRects().length && !document.querySelector('.capture-panel input[type=file]')"));
     await type('#capture-input', '2026年12月9日15:00布局验收');
     await click('.capture-ai');
     await wait("document.querySelector('.capture-ai-preview .chat-preview-title')");
@@ -144,6 +161,23 @@ acceptance: try {
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(event => event.text === '布局验收')");
     assert.equal(await evaluate("document.querySelector('#capture-input').value"), '');
     assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月9日15:00布局验收');
+    await capturePointer();
+    assert.equal(await evaluate('document.activeElement.id'), 'capture-input');
+    await capturePointer(700, 32);
+    assert.deepEqual(await evaluate('window.interactionCheck.voiceActions'), [], 'a click or text selection does not start the microphone');
+    await startCaptureVoice();
+    assert.deepEqual(await evaluate('window.interactionCheck.voiceActions.map(action => action.command)'),
+      ['start_chat_voice'], 'releasing the long press leaves the microphone running');
+    await evaluate(`(() => {
+      const cancel = document.querySelector('.capture-panel .chat-voice-cancel');
+      const finish = document.querySelector('.capture-stop-recording');
+      cancel.click();
+      finish.click();
+    })()`);
+    await wait("document.querySelector('.capture-voice-status')?.textContent === '录音已取消。'");
+    assert.deepEqual(await evaluate("window.interactionCheck.voiceActions.filter(action => action.command === 'stop_chat_voice').map(action => action.discard)"),
+      [true], 'a finish action in the same render cannot submit a cancelled recording');
+    assert.equal(await evaluate("window.interactionCheck.chatInputs.length"), 2, 'the cancelled recording never reaches the extraction model');
     assert.deepEqual(errors, []);
     check('AI extraction stacks and folds, and quick recording offers voice and model-assisted text with its own preview');
     break acceptance;
@@ -542,9 +576,8 @@ acceptance: try {
   await click('.chat-reopen-source');
   await click('.chat-heading-actions button:first-child');
   await type('#capture-input','原有的文字草稿');
-  await click('.chat-voice-action');
-  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
-  await click('.chat-voice-action');
+  await startCaptureVoice();
+  await capturePointer();
   await wait("document.querySelector('#capture-input').value.includes('云端联调会议')");
   await wait("document.querySelector('.capture-ai-preview .chat-preview-title input[type=text]')?.value.includes('云端联调会议')");
   assert.match(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source"), /原有的文字草稿.*云端联调会议/s);
@@ -552,12 +585,10 @@ acceptance: try {
   assert.equal(await evaluate("window.interactionCheck.chatInputs.at(-1).model"), 'recommended');
   assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月8日15:00在K317召开云端联调会议。');
   assert.deepEqual(await saved(), beforeCloudImport, 'voice import waits for explicit confirmation');
-  await click('.chat-voice-action');
-  await wait("document.querySelector('.chat-voice-cancel')");
+  await startCaptureVoice();
   await click('.chat-voice-cancel');
   await wait("window.interactionCheck.voiceActions.at(-1)?.discard === true");
-  await click('.chat-voice-action');
-  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
+  await startCaptureVoice();
   const hiddenVoiceRequest = await evaluate("window.interactionCheck.voiceActions.at(-1).requestId");
   await click('.chat-heading-actions button:first-child');
   await wait(`window.interactionCheck.voiceActions.at(-1)?.discard === true &&
@@ -570,17 +601,15 @@ acceptance: try {
   await click('.chat-heading-actions button:first-child');
   await wait("document.querySelector('.capture-panel select[aria-label=语音转写方式]')?.value === 'deepseek'");
   await type('#capture-input','DeepSeek 转写前的草稿');
-  await click('.chat-voice-action');
-  await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
+  await startCaptureVoice();
   await delay(550);
   assert.equal(await evaluate('window.interactionCheck.voiceUploads.length'),0,'audio upload starts only after finishing');
-  await click('.chat-voice-action');
+  await capturePointer();
   await wait("window.interactionCheck.voiceUploads.at(-1)?.wav && window.interactionCheck.voiceUploads.at(-1)?.samples > 0");
   await wait("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source.includes('DeepSeek 转写前的草稿')");
   await wait("document.querySelector('.capture-ai-preview input[type=text]')?.value.includes('云端联调会议')");
   assert.deepEqual(await saved(),beforeCloudImport,'DeepSeek voice results wait for confirmation');
-  await click('.chat-voice-action');
-  await wait("document.querySelector('.chat-voice-cancel')");
+  await startCaptureVoice();
   await click('.chat-voice-cancel');
   await wait("document.querySelector('.capture-voice-status').textContent.includes('录音已取消')");
   assert.equal(await evaluate('window.interactionCheck.voiceUploads.length'),1,'cancelled audio is not sent');
