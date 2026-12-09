@@ -55,7 +55,7 @@ const wait = async expression => {
   for (let n = 0; n < 300; n++) { if (await evaluate(`Boolean(${expression})`)) return; await delay(100); }
   throw Error(`Timed out: ${expression}; ${JSON.stringify(errors)}; fixture page: ${await evaluate('document.body.innerText')}`);
 };
-try {
+acceptance: try {
   let page;
   for (let n = 0; n < 100; n++) {
     try {
@@ -97,6 +97,16 @@ try {
   const screenshot=async name=>writeFile(`outputs/${name}.png`,Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
   await send('Page.navigate',{url:origin+'/calendar-preview.html'});
   await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.task-text')");
+  const windowAction = '.assistant-navigation button:last-child';
+  await click(windowAction);
+  await wait(`document.querySelector('${windowAction}').textContent==='退出全屏'`);
+  assert.equal(await evaluate("sessionStorage.getItem('window-check-maximized')"), '1', 'Use native maximize to preserve Windows chrome');
+  assert.notEqual(await evaluate("sessionStorage.getItem('window-check-fullscreen')"), '1');
+  await click(windowAction);
+  await wait(`document.querySelector('${windowAction}').textContent==='全屏'`);
+  assert.notEqual(await evaluate("sessionStorage.getItem('window-check-maximized')"), '1');
+  check('Toolbar maximizes and restores with native window chrome');
+  if (process.argv.includes('--window-only')) break acceptance;
   await delay(700);
   await type('.task-text','无需按回车的矩阵改动');
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0]?.text==='无需按回车的矩阵改动'");

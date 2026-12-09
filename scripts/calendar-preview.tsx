@@ -51,6 +51,11 @@ Object.assign(window, { interactionCheck });
 mockWindows('main');
 mockIPC(async (command, payload) => {
   if (command === 'plugin:window|is_maximized') return sessionStorage.getItem('window-check-maximized') === '1';
+  if (command === 'plugin:window|toggle_maximize') {
+    const maximized = sessionStorage.getItem('window-check-maximized') === '1';
+    sessionStorage.setItem('window-check-maximized', maximized ? '0' : '1');
+    return;
+  }
   if (command === 'plugin:window|is_fullscreen') return sessionStorage.getItem('window-check-fullscreen') === '1';
   if (command === 'plugin:window|set_fullscreen') {
     sessionStorage.setItem('window-check-fullscreen', payload?.value ? '1' : '0');

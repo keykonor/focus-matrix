@@ -61,17 +61,16 @@ export default function App() {
   const [placed, setPlaced] = useState<{ date: string; mode: MemoSchedule['mode'] }>();
   const [readerOpened, setReaderOpened] = useState(false);
   const readerReturn = useRef<'today' | 'plan' | 'report'>('today');
-  const [fullscreen, setFullscreen] = useState(false);
-  const splitView = wideWindow || maximized || fullscreen;
-  const monthPreview = maximized || fullscreen;
+  const splitView = wideWindow || maximized;
+  const monthPreview = maximized;
   const showCalendarOnly = !splitView && calendarOnly;
   useEffect(() => {
     const width = window.matchMedia(wideWindowQuery);
     const updateWidth = () => setWideWindow(width.matches);
     let active = true;
     const updateWindowMode = () => {
-      void Promise.all([windowHandle.isMaximized(), windowHandle.isFullscreen()]).then(([large, full]) => {
-        if (active) { setMaximized(large === true); setFullscreen(full === true); }
+      void windowHandle.isMaximized().then(large => {
+        if (active) setMaximized(large === true);
       }).catch(() => {});
     };
     width.addEventListener('change', updateWidth);
@@ -640,11 +639,11 @@ export default function App() {
       setSaveNotice('已加入今日阅读摘录');
     } catch { throw Error('摘录未保存，请重试'); }
   };
-  const toggleFullscreen = async () => {
+  const toggleWindowSize = async () => {
     try {
-      const next = !(await windowHandle.isFullscreen());
-      await windowHandle.setFullscreen(next); setFullscreen(next);
-    } catch { setSaveNotice('无法切换全屏，请使用窗口最大化按钮'); }
+      await windowHandle.toggleMaximize();
+      setMaximized(await windowHandle.isMaximized());
+    } catch { setSaveNotice('无法切换窗口大小，请使用标题栏的窗口按钮'); }
   };
   const onPlaceTask = async (id: string, target: BoardDateTarget) => {
     try {
@@ -683,7 +682,7 @@ export default function App() {
           <>{section !== 'today' && <button type="button" onClick={() => go('today')}>← 首页</button>}
           <button type="button" aria-pressed={section === 'plan'} onClick={() => go('plan')}>规划</button>
           <button type="button" aria-pressed={section === 'report'} onClick={() => go('report')}>日报</button></>}
-        <button type="button" onClick={() => void toggleFullscreen()}>{fullscreen ? '退出全屏' : '全屏'}</button>
+        <button type="button" onClick={() => void toggleWindowSize()}>{maximized ? '退出全屏' : '全屏'}</button>
       </nav>} />
     <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} aria-label="导入信息">
       <header className="chat-import-heading">
