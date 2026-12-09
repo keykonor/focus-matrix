@@ -688,6 +688,10 @@ export default function App() {
     const time = agendaTimeLabel(event);
     scheduleByTask.set(event.taskId, time ? `${event.date} · ${time}` : event.date);
   }
+  const importContext = {
+    memos: dailyMemos, schedules: dailyMemoSchedules, agenda, onImport: importChat, onUndo: undoChat,
+    existingFingerprints: new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())]),
+  };
   return <div className={`app font-${settings.fontSize} theme-${settings.theme ?? 'classic'} density-${settings.density ?? 'comfortable'}`} aria-busy={interactionLocked} style={{ '--surface-alpha': settings.opacity / 100 } as CSSProperties}>
     {saveNotice && <div className="save-notice" role="status">{saveNotice}</div>}
     {updating && <div className="save-error" role="status">正在保存当前完整版本并准备更新，请稍候…</div>}
@@ -706,19 +710,17 @@ export default function App() {
           <button type="button" aria-pressed={section === 'report'} onClick={() => go('report')}>日报</button></>}
         <button type="button" onClick={() => void toggleWindowSize()}>{maximized ? '退出全屏' : '全屏'}</button>
       </nav>} />
-    <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} aria-label="导入信息">
+    <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} data-capture={captureOpen} aria-label={captureOpen ? '快速记录' : 'AI提取'}>
       <header className="chat-import-heading">
-        <h2>导入信息</h2>
+        <h2>{captureOpen ? '快速记录' : 'AI提取'}</h2>
         <div className="chat-heading-actions">
-          <button type="button" className="chat-button" onClick={() => setCaptureOpen(!captureOpen)}>{captureOpen ? '返回提取' : '快速记录'}</button>
+          <button type="button" className="chat-button" onClick={() => setCaptureOpen(!captureOpen)}>{captureOpen ? '返回AI提取' : '快速记录'}</button>
           <button type="button" className="chat-button chat-quiet chat-back" onClick={() => { setImportOpen(false); captureButton.current?.focus(); }}>取消</button>
         </div>
       </header>
       <CapturePanel open={importOpen && captureOpen} today={today} contextDate={showCalendarOnly ? captureDate ?? today : undefined}
-        onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} />
-      {importOpen && <div hidden={captureOpen}><ChatImportPanel today={today} seed={importSeed} suspended={captureOpen}
-        memos={dailyMemos} schedules={dailyMemoSchedules} agenda={agenda} existingFingerprints={new Set([...(agenda?.events.map(chatEntryFingerprint) ?? []), ...tasks.map(task => 'task:' + task.text.trim())])}
-        onImport={importChat} onUndo={undoChat} /></div>}
+        onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} importContext={importContext} />
+      {importOpen && <div hidden={captureOpen}><ChatImportPanel {...importContext} today={today} seed={importSeed} suspended={captureOpen} /></div>}
     </main>
     {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader active={section === 'reader' && !importOpen} expanded={splitView} today={today} onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
     {weekOpened && <WeeklyReview active={!importOpen && section === 'week'} today={today} tasks={tasks} archived={completedTasks}

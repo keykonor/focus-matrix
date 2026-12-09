@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { parseCapture } from '../captureModel';
 import { expandScheduleLinks } from '../scheduleLinks';
-import { startVoiceAudio, type VoiceAudioCapture } from '../chatVoiceAudio';
 import { invoke } from '@tauri-apps/api/core';
 import { chatEntryFingerprint, chatPeriodForHour, chatTimeLabel, confirmChatEntry, planChatLayouts, type ChatEntry, type ChatLayout, type ChatLayouts, type ChatPreview } from '../chatImport';
 import { buildChatExtractionInput, normalizeScreenshotText, previewChatEvents, previewCloudEvents, previewVisionEvents, screenshotSources } from '../chatExtraction';
@@ -19,6 +18,7 @@ import type { CaptureSeed } from './CapturePanel';
 interface Props {
   today: string;
   seed?: CaptureSeed;
+  quick?: { text: string; transcribed: boolean };
   memos: DailyMemos;
   schedules?: DailyMemoSchedules;
   agenda?: AgendaData;
@@ -27,20 +27,12 @@ interface Props {
   onImport: (entries: ChatEntry[], modes: ChatLayouts) => Promise<number>;
   onUndo?: () => Promise<number>;
 }
+export type ImportContext = Pick<Props, 'memos' | 'schedules' | 'agenda' | 'existingFingerprints' | 'onImport' | 'onUndo'>;
 
 type NativeDrop = { id?: string; text?: string };
 type PreviewRow = ChatPreview & { id: number; quadrant?: QuadrantType; includeAgenda?: boolean; timeMode: ChatLayout; clockInput?: string; selected: boolean; suggestedDate?: boolean; suggestedPeriod?: boolean };
 type Extraction = { requestId: string; controller: AbortController; native: boolean };
 type CloudChatModel = { id: string; label: string; provider: string; available: boolean; vision?: boolean; reason?: string };
-type VoiceProvider = 'deepseek' | 'windows';
-type VoiceRecording = {
-  requestId: string;
-  provider: VoiceProvider;
-  controller: AbortController;
-  capture?: VoiceAudioCapture;
-  timer?: number;
-  finishing?: boolean;
-};
 const periodLabels: Record<MemoPeriod, string> = { morning: '早上', afternoon: '下午', evening: '晚上' };
 const layoutLabels: Record<ChatLayout, string> = { periods: '早上／下午／晚上', hourly: '24 小时' };
 
@@ -49,16 +41,6 @@ function abortExtraction(extraction: Extraction) {
   return extraction.native
     ? invoke('cancel_chat_extraction', { requestId: extraction.requestId }).catch(() => undefined)
     : Promise.resolve();
-}
-
-function discardVoice(voice: VoiceRecording) {
-  window.clearTimeout(voice.timer);
-  voice.controller.abort();
-  if (voice.provider === 'deepseek') {
-    voice.capture?.cancel();
-    return invoke('cancel_deepseek_voice', { requestId: voice.requestId }).catch(() => {});
-  }
-  return invoke('stop_chat_voice', { requestId: voice.requestId, discard: true }).catch(() => {});
 }
 
 function Screenshot({ file, index }: { file: File; index: number }) {
@@ -89,7 +71,7 @@ function ConflictList({ title, rows, confirmed = false }: { title: string; rows:
   </section>;
 }
 
-export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
+export function ChatImportPanel({ today, seed, quick, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
   const [text, setText] = useState(seed?.text ?? '');
   const [selectedReference, setSelectedReference] = useState(seed?.referenceDate);
   const reference = selectedReference ?? today;
@@ -106,27 +88,24 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
   const [layoutChoices, setLayoutChoices] = useState<ChatLayouts>({});
   const [images, setImages] = useState<File[]>(seed?.files ?? []);
   const [documents, setDocuments] = useState<File[]>([]);
-  const [voice, setVoice] = useState<'starting' | 'recording' | 'transcribing'>();
-  const [deepSeekVoice, setDeepSeekVoice] = useState<boolean>();
-  const [selectedVoice, setSelectedVoice] = useState<VoiceProvider>();
-  const voiceProvider = selectedVoice ?? (deepSeekVoice ? 'deepseek' : 'windows');
+  const [collapsed, setCollapsed] = useState(false);
   const cloudModels = catalog ?? [];
   const recommendedAvailable = cloudModels.some(model => model.provider === 'zhipu' && model.available);
   const model = selectedModel ?? (recommendedAvailable ? 'recommended' : 'local');
-  const inputLocked = busy || Boolean(voice);
+  const inputLocked = busy;
   const canExtract = catalog !== undefined && !inputLocked && !downloadingModel && Boolean(reference) &&
     (text.trim().length > 0 || images.length > 0 || documents.length > 0);
-  const recording = useRef<VoiceRecording | undefined>(undefined);
-  const suspendedRef = useRef(suspended);
-  suspendedRef.current = suspended;
   const imageQueue = useRef<File[]>(seed?.files ?? []);
   const zone = useRef<HTMLElement>(null);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const sourceField = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const processing = useRef(false);
   const active = useRef<Extraction | undefined>(undefined);
   const cancelWait = useRef<Promise<unknown> | undefined>(undefined);
   const mounted = useRef(false);
   const receiveDrop = useRef<(drop: NativeDrop) => void>(() => {});
+  const autoStarted = useRef(false);
   const downloadModel = async () => {
     if (processing.current || downloadingModel) return;
     setDownloadingModel(true);
@@ -151,11 +130,6 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
       mounted.current = false;
       window.clearTimeout(linkNoticeTimer.current);
       if (active.current) void abortExtraction(active.current);
-      const current = recording.current;
-      if (current) {
-        recording.current = undefined;
-        void discardVoice(current);
-      }
     };
   }, []);
 
@@ -164,10 +138,6 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
     void invoke<{ models: CloudChatModel[] }>('get_cloud_chat_models').then(
       result => { if (current) setCatalog(result?.models ?? []); },
       error => { if (current) { setCatalog([]); setModelError(String(error)); } }
-    );
-    void invoke<boolean>('deepseek_voice_available').then(
-      available => { if (current) setDeepSeekVoice(available === true); },
-      () => { if (current) setDeepSeekVoice(false); }
     );
     return () => { current = false; };
   }, []);
@@ -314,11 +284,12 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
       const entries = mergeSchedulePreviews(collected);
       if (!entries.length && failed) throw lastError;
       setPreview(entries.map((entry, id) => ({ ...entry, id, selected: true,
-        quadrant: seed?.source && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
+        quadrant: (quick || seed?.source) && !entry.date && entry.hour === undefined && !entry.period ? parseCapture(entry.text, reference)[0]?.quadrant : undefined,
         date: entry.ambiguousDate ? undefined : entry.date ?? reference, period: entry.period ?? (entry.allDay ? undefined : 'afternoon'),
         suggestedDate: !entry.date, suggestedPeriod: !entry.period && !entry.allDay,
         timeMode: entry.hour === undefined ? 'periods' : 'hourly' })));
       setLayoutChoices({});
+      setCollapsed(entries.length > 0);
       setMessage(entries.length ? `已提取 ${entries.length} 条事项，等待确认。` +
         (usedModels.size ? ` 使用 ${[...usedModels].join('、')}。` : '') +
         (usedLocalFallback && !failed ? ' 已转用本地千问。' : '') +
@@ -334,104 +305,6 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
       }
     }
   };
-  const finishVoice = async (discard = false) => {
-    const current = recording.current;
-    if (!current) return;
-    if (current.finishing) {
-      if (discard && !current.controller.signal.aborted) {
-        void discardVoice(current);
-        setMessage('录音已取消。');
-      }
-      return;
-    }
-    current.finishing = true;
-    window.clearTimeout(current.timer);
-    setVoice('transcribing');
-    setMessage(discard ? '正在取消录音…' : current.provider === 'deepseek' ? '正在用 DeepSeek 转写语音…' : '正在本机识别语音…');
-    let transcript = '';
-    try {
-      if (discard) {
-        await discardVoice(current);
-      } else if (current.provider === 'deepseek') {
-        if (!current.capture) throw Error('麦克风尚未就绪，请重试。');
-        const audio = await current.capture.finish();
-        current.controller.signal.throwIfAborted();
-        transcript = await invoke<string>('transcribe_deepseek_voice', audio, {
-          headers: { 'x-focus-matrix-voice-id': current.requestId },
-        });
-      } else {
-        transcript = await invoke<string>('stop_chat_voice', { requestId: current.requestId, discard: false });
-      }
-    } catch (cause) {
-      if (mounted.current && recording.current === current && !current.controller.signal.aborted) setMessage(String(cause));
-      return;
-    } finally {
-      if (recording.current === current) {
-        recording.current = undefined;
-        processing.current = false;
-        if (mounted.current) setVoice(undefined);
-      }
-    }
-    if (!mounted.current || (!discard && current.controller.signal.aborted)) return;
-    if (discard) {
-      setMessage('录音已取消。');
-      return;
-    }
-    const next = [text.trim(), transcript.trim()].filter(Boolean).join('\n\n');
-    if (next.length > scheduleTextLimit) {
-      setMessage('加入语音后正文超过 48,000 字，请缩短现有正文后重试。');
-      return;
-    }
-    setText(next);
-    if (suspendedRef.current) setMessage('语音已转写，返回后可提取事项。');
-    else void extract(next, true);
-  };
-
-  const startVoice = async () => {
-    if (processing.current || downloadingModel || !reference || suspended) return;
-    const current: VoiceRecording = {
-      requestId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
-      provider: navigator.onLine === false ? 'windows' : voiceProvider,
-      controller: new AbortController(),
-    };
-    recording.current = current;
-    processing.current = true;
-    setVoice('starting');
-    setMessage('正在启动麦克风…');
-    try {
-      if (current.provider === 'deepseek') {
-        current.capture = await startVoiceAudio(current.controller.signal);
-      } else {
-        await invoke('start_chat_voice', { requestId: current.requestId });
-      }
-      if (!mounted.current || recording.current !== current || current.finishing) {
-        void discardVoice(current);
-        return;
-      }
-      setVoice('recording');
-      setMessage(current.provider === 'deepseek' ?
-        '正在录音。结束后将发送到 DeepSeek 转写并提取事项。' : '正在录音。结束后会自动识别并提取事项。');
-      current.timer = window.setTimeout(() => { void finishVoice(); }, 120_000);
-    } catch (cause) {
-      if (!mounted.current || recording.current !== current || current.finishing) return;
-      recording.current = undefined;
-      processing.current = false;
-      setVoice(undefined);
-      setMessage(String(cause));
-    }
-  };
-
-  useEffect(() => {
-    if (suspended && recording.current) void finishVoice(true);
-  }, [suspended]);
-
-  useEffect(() => {
-    if (!voice) return;
-    const stopWhenHidden = () => { if (document.hidden) void finishVoice(true); };
-    document.addEventListener('visibilitychange', stopWhenHidden);
-    return () => document.removeEventListener('visibilitychange', stopWhenHidden);
-  }, [voice]);
-
   const addFiles = (files: File[]) => {
     try {
       const newDocuments = files.filter(isScheduleDocument);
@@ -488,7 +361,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           // Do not truncate either source. The existing extraction limit is shown below.
           return next;
         });
-        setPreview([]); setLayoutChoices({}); setSourceSnapshot('');
+        setPreview([]); setLayoutChoices({}); setSourceSnapshot(''); setCollapsed(false);
         setMessage('已合并快速记录内容，请重新提取并核对。');
       }
       if (seed.files?.length) {
@@ -500,6 +373,20 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
       if (seed.nativeId) void readNativeDrop(seed.nativeId);
     })();
   }, [seed]);
+
+  useEffect(() => {
+    if (!quick || catalog === undefined || autoStarted.current) return;
+    autoStarted.current = true;
+    void extract(quick.text, quick.transcribed);
+  }, [quick, catalog]);
+
+  useEffect(() => {
+    if (suspended && active.current) void cancel();
+  }, [suspended]);
+
+  useEffect(() => {
+    if (collapsed && !quick && !suspended) previewHeading.current?.focus();
+  }, [collapsed, quick, suspended]);
 
   receiveDrop.current = ({ id, text: value }) => {
     if (id) void readNativeDrop(id);
@@ -549,8 +436,10 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
     return notices.length ? [{ id: entry.id, text: `第 ${index + 1} 条：${notices.join('。')}` }] : [];
   });
 
-  return <div className="chat-import-workspace">
-    <section ref={zone} className="chat-import-zone" aria-label="聊天导入区"
+  const status = <p role="status" className="chat-status" data-busy={busy}>{quick && catalog === undefined ? '正在加载提取模型…' : message}</p>;
+  const previewHeadingId = quick ? 'capture-ai-heading' : 'chat-preview-heading';
+  return <div className={quick ? 'chat-import-workspace capture-ai-preview' : 'chat-import-workspace'}>
+    {!quick && <section ref={zone} hidden={collapsed} className="chat-import-zone" aria-label="导入信息"
       onDragOver={event => event.preventDefault()}
       onDrop={event => {
         event.preventDefault();
@@ -568,8 +457,8 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           addText(event.clipboardData.getData('text/plain'));
         }
       }}>
-      <div className="chat-section-heading"><h3><label htmlFor="chat-source">聊天内容</label></h3></div>
-      <textarea id="chat-source" placeholder="粘贴聊天、长文或链接，也可拖入文件。" rows={5} value={text}
+      <div className="chat-section-heading"><h3><label htmlFor="chat-source">导入信息</label></h3></div>
+      <textarea ref={sourceField} id="chat-source" placeholder="粘贴聊天、长文或链接，也可拖入文件。" rows={5} value={text}
         disabled={inputLocked} onChange={event => updateText(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -583,15 +472,6 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           event.currentTarget.value = '';
           if (files.length) addFiles(files);
         }} />
-        <button type="button" className="chat-button chat-voice-action"
-          disabled={busy || downloadingModel || catalog === undefined || deepSeekVoice === undefined || !reference || voice === 'starting' || voice === 'transcribing'}
-          title={voiceProvider === 'deepseek' ? '录音结束后由 DeepSeek 转写' : '由 Windows 本机听写'}
-          onClick={() => { if (voice === 'recording') void finishVoice(); else void startVoice(); }}>
-          {voice === 'recording' ? '结束录音并提取' : '语音输入'}
-        </button>
-        {(voice === 'recording' || (voice === 'transcribing' && recording.current?.provider === 'deepseek' &&
-          !recording.current.controller.signal.aborted)) && <button type="button" className="chat-button chat-voice-cancel"
-          onClick={() => void finishVoice(true)}>{voice === 'recording' ? '取消录音' : '取消转写'}</button>}
         {cloudModels.length > 0 && <select className="chat-model-select" aria-label="提取模型"
           value={model} disabled={inputLocked} onChange={event => setSelectedModel(event.currentTarget.value)}>
           <option value="recommended" disabled={!recommendedAvailable}>推荐模型 · 智谱</option>
@@ -606,8 +486,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
             {model === 'local' ? '提取' : '云端提取'}
           </button>}
       </div>
-      <p role="status" className="chat-status" data-busy={busy}>{message}</p>
-      {linkNotice && <div role="status" className="save-notice chat-link-notice">无法打开链接</div>}
+      {!collapsed && status}
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
           <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={inputLocked}
@@ -618,12 +497,25 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           <button type="button" aria-label={'移除文档 ' + (index + 1)} disabled={inputLocked}
             onClick={() => setDocuments(current => current.filter((_, position) => position !== index))}>移除</button></li>)}
       </ul>}
-    </section>
-    <section className="chat-import-preview" aria-labelledby="chat-preview-heading">
+    </section>}
+    {linkNotice && <div role="status" className="save-notice chat-link-notice">无法打开链接</div>}
+    <section className="chat-import-preview" aria-labelledby={previewHeadingId}>
       <div className="chat-section-heading">
-        <h3 id="chat-preview-heading">导入预览</h3>
-        {preview.length > 0 && <span className="chat-count">{preview.length} 条待确认</span>}
+        <h3 ref={previewHeading} id={previewHeadingId} tabIndex={-1}>导入预览</h3>
+        <div className="chat-preview-heading-actions">
+          {preview.length > 0 && <span className="chat-count">{preview.length} 条待确认</span>}
+          {!quick && collapsed && <button type="button" className="chat-button chat-reopen-source" onClick={() => {
+            setCollapsed(false);
+            requestAnimationFrame(() => sourceField.current?.focus());
+          }}>编辑导入信息</button>}
+        </div>
       </div>
+      {(quick || collapsed) && status}
+      {quick && (busy && active.current
+        ? <button type="button" className="chat-button chat-preview-retry" onClick={() => void cancel()}>取消提取</button>
+        : !busy && !preview.length && message && <button type="button" className="chat-button chat-preview-retry"
+          onClick={() => void extract(quick.text, quick.transcribed)}>重新提取</button>)}
+      {incomplete > 0 && <p className="chat-status">请补齐所选事项的日期和时间，或取消选择。</p>}
       {preview.length > 0 && <ul>
         {preview.map((entry, index) => {
           const key = entry.date ?? '';
@@ -741,20 +633,13 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
         }}>确认导入 {ready.length} 条</button>}
       </div>}
     </section>
-    <details className="chat-options">
+    {!quick && <details className="chat-options" hidden={collapsed}>
       <summary>详细介绍</summary>
       <div className="chat-option-fields">
         <label>参考日期 <input type="date" value={reference} disabled={inputLocked} onChange={event => setSelectedReference(event.target.value)} /></label>
-        <label>语音转写方式 <select aria-label="语音转写方式" value={voiceProvider} disabled={inputLocked || deepSeekVoice === undefined}
-          onChange={event => setSelectedVoice(event.currentTarget.value === 'deepseek' ? 'deepseek' : 'windows')}>
-          <option value="deepseek" disabled={!deepSeekVoice}>DeepSeek ASR{deepSeekVoice === false ? '（待配置 API Key）' : ''}</option>
-          <option value="windows">Windows 本机听写</option>
-        </select></label>
-        <p>{voiceProvider === 'deepseek' ? '录音结束后上传到 DeepSeek 转写，按音频时长计费。' : 'Windows 听写在本机转写录音。'} 单次录音最多 120 秒。</p>
         {model !== 'local' && <p>云端提取将本批正文和截图发给所选模型。</p>}
         <p>支持截图、DOCX、文本型 PDF、TXT、MD、CSV。网页链接请独占一行，正文每批最多 48,000 字。</p>
         <p>Enter 提取，Shift+Enter 换行。标准版首次使用本机千问需安装并启动 Ollama，再下载模型。</p>
-        {incomplete > 0 && <p>请补齐所选事项的日期和时间，或取消选择。</p>}
         {seed?.source && <p>{seed.source} · 参考日期 {reference}</p>}
         {notes.length > 0 && <ul className="chat-option-notes">{notes.map(note => <li key={note.id}>{note.text}</li>)}</ul>}
         {modelError && <p>{modelError}</p>}
@@ -766,6 +651,6 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           <button type="button" className="chat-button" disabled={inputLocked || downloadingModel} onClick={() => void downloadModel()}>{downloadingModel ? '模型下载中…' : '下载 Qwen3.5 4B'}</button>
         </div>
       </div>
-    </details>
+    </details>}
     </div>;
 }

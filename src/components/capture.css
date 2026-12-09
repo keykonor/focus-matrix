@@ -12,7 +12,9 @@
 }
 .capture-panel[hidden] { display: none; }
 .capture-heading { font-size: 15px; font-weight: 700; color: var(--ink-primary); }
-.capture-footer, .capture-footer > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.capture-input-actions, .capture-footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.capture-ai, .capture-save { margin-inline-start: auto; }
+.capture-ai-preview, .capture-batch-choice { margin-top: 10px; }
 .capture-message, .capture-row small { font-size: 12px; color: var(--ink-secondary); }
 .capture-panel button {
   border: 1px solid var(--border-hairline);
@@ -37,6 +39,7 @@
   width: 100%;
   box-sizing: border-box;
 }
+.capture-panel .capture-input-actions select { width: auto; max-width: 100%; font-size: 12px; }
 .capture-panel #capture-input { resize: vertical; min-height: 68px; margin: 10px 0; font-size: 14.5px; line-height: 1.55; }
 .capture-row { border-top: 1px solid var(--border-faint); padding: 10px 0; }
 .capture-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
@@ -51,8 +54,7 @@
 .capture-panel :is(input, textarea, select, button):focus-visible { outline: 2px solid rgba(47, 111, 85, 0.45); outline-offset: 2px; }
 @media (max-width: 600px) {
   .capture-panel { margin: 0 10px 8px; padding: 10px; max-height: 55vh; }
-  .capture-footer { align-items: flex-end; gap: 6px; }
-  .capture-footer > div { flex-wrap: wrap; gap: 4px; }
+  .capture-input-actions, .capture-footer { gap: 6px; }
 }
 
 .chat-import .capture-panel {

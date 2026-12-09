@@ -107,6 +107,47 @@ acceptance: try {
   assert.notEqual(await evaluate("sessionStorage.getItem('window-check-maximized')"), '1');
   check('Toolbar maximizes and restores with native window chrome');
   if (process.argv.includes('--window-only')) break acceptance;
+  if (process.argv.includes('--capture-redesign')) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 760, deviceScaleFactor: 1, mobile: false });
+    await click('.import-button');
+    const layout = await evaluate(`(() => {
+      const source = document.querySelector('.chat-import-zone');
+      const preview = document.querySelector('.chat-import-preview');
+      return {
+        stacked: preview.offsetTop > source.offsetTop && preview.offsetWidth === source.offsetWidth,
+        source: source.querySelector('label').textContent,
+        title: document.querySelector('.chat-import-heading h2').textContent,
+        voice: !!source.querySelector('.chat-voice-action'),
+      };
+    })()`);
+    assert.deepEqual(layout, { stacked:true, source:'导入信息', title:'AI提取', voice:false });
+    const before = await saved();
+    await evaluate("sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[{title:'布局验收',kind:'event',date:'2026-12-09',time:'15:00',start_time:'15:00',source:'2026年12月9日15:00布局验收'}]}))");
+    await type('#chat-source', '2026年12月9日15:00布局验收');
+    await screenshot('ai-extract-entry-960');
+    await click('.chat-extract-action');
+    await wait("document.querySelector('.chat-import-zone').hidden && document.querySelector('.chat-import-preview .chat-preview-title')");
+    assert.equal(await evaluate("document.querySelector('#chat-source').getClientRects().length"), 0);
+    assert.equal(await evaluate("document.querySelector('.chat-options').getClientRects().length"), 0);
+    await screenshot('ai-extract-preview-960');
+    await click('.chat-reopen-source');
+    assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月9日15:00布局验收');
+    await click('.chat-heading-actions button:first-child');
+    assert.ok(await evaluate("document.querySelector('.capture-panel .chat-voice-action')?.getClientRects().length && !document.querySelector('.capture-panel input[type=file]')"));
+    await type('#capture-input', '2026年12月9日15:00布局验收');
+    await click('.capture-ai');
+    await wait("document.querySelector('.capture-ai-preview .chat-preview-title')");
+    assert.equal(await evaluate("document.querySelector('.chat-import-heading h2').textContent"), '快速记录');
+    assert.deepEqual(await saved(), before);
+    await screenshot('quick-recording-preview-960');
+    await click('.capture-ai-preview .chat-preview-actions .chat-primary');
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(event => event.text === '布局验收')");
+    assert.equal(await evaluate("document.querySelector('#capture-input').value"), '');
+    assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月9日15:00布局验收');
+    assert.deepEqual(errors, []);
+    check('AI extraction stacks and folds, and quick recording offers voice and model-assisted text with its own preview');
+    break acceptance;
+  }
   await delay(700);
   await type('.task-text','无需按回车的矩阵改动');
   await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).tasks[0]?.text==='无需按回车的矩阵改动'");
@@ -307,40 +348,43 @@ acceptance: try {
   const beforeImport=await saved();
   await type('#capture-input',seedText);
   await wait("document.querySelector('.capture-save')?.disabled===true");
-  await evaluate("[...document.querySelectorAll('.capture-footer button')].find(b=>b.textContent==='提取关键事项').click()");
-  await wait("document.querySelector('#chat-source')");
-  assert.equal(await evaluate("document.querySelector('#chat-source').value"),seedText);
   await evaluate(`sessionStorage.setItem('chat-check-model-output',JSON.stringify({events:[{kind:'event',title:'长通知讨论方案',date:${JSON.stringify(today)},start_time:'14:00',end_time:'15:00',source_text:${JSON.stringify(seedText)}}]}))`);
-  await click('.chat-import-zone .chat-primary');
-  await wait("document.querySelector('.chat-preview-title input[type=text]')");
+  await click('.capture-ai');
+  await wait("document.querySelector('.capture-ai-preview .chat-preview-title input[type=text]')");
   assert.equal(await evaluate("window.interactionCheck.chatInputs.length"),1);
-  assert.equal(await evaluate("JSON.stringify(window.interactionCheck.chatInputs[0]).includes('长通知讨论方案')"),true);
-  assert.deepEqual(await saved(),beforeImport,'full import extraction must not write before confirmation');
-  check('Long capture seed transfers exact text to full import and fixture model previews without auto-save');
-  await regression('Capture hands new seed to an already mounted full import',async()=>{
-    await key('k',75,2);
-    await wait("!document.querySelector('.capture-panel').hidden");
-    await type('#capture-input','第二份通知，需要追加到当前导入');
-    await evaluate("[...document.querySelectorAll('.capture-footer button')].find(b=>b.textContent==='提取关键事项').click()");
-    await delay(300);
-    const source=await evaluate("document.querySelector('#chat-source').value");
-    assert.ok(source.includes('第二份通知，需要追加到当前导入'),'new seed reaches existing import');
-    assert.ok(source.includes(seedText),'original import source remains available');
-    assert.equal(await evaluate("document.querySelectorAll('.chat-preview-title').length"),0,'new seed invalidates stale extraction preview');
+  assert.equal(await evaluate("JSON.parse(window.interactionCheck.chatInputs[0].input).source"),seedText);
+  assert.deepEqual(await saved(),beforeImport,'model extraction must not write before confirmation');
+  check('Long text reaches the model directly from quick recording and previews in place without auto-save');
+  await regression('Editing quick text invalidates its earlier model preview',async()=>{
+    await type('#capture-input','第二份通知');
+    await wait("!document.querySelector('.capture-ai-preview') && !document.querySelector('.capture-save').disabled");
+    assert.equal(await evaluate("document.querySelector('.capture-panel .capture-row input').value"),'第二份通知');
   });
   await click('.chat-back');
   await wait("document.querySelector('.calendar-panel')");
   await key('k',75,2);
   await type('#capture-input','截图文字种子');
-  await evaluate("(()=>{const canvas=document.createElement('canvas');canvas.width=200;canvas.height=80;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,200,80);ctx.fillStyle='#000';ctx.fillText('Synthetic capture',10,30);const bytes=Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],'synthetic-capture.png',{type:'image/png'}));const input=document.querySelector('.capture-panel input[type=file]');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  const pasteCaptureImage = name => evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 60;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0,0,100,60);
+    const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], ${JSON.stringify(name)}, { type:'image/png' }));
+    document.querySelector('#capture-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData:dt, bubbles:true, cancelable:true }));
+  })()`);
+  await pasteCaptureImage('synthetic-capture.png');
   await wait("document.querySelector('.chat-import-images img')?.complete");
   assert.equal(await evaluate("document.querySelector('#chat-source').value"),'截图文字种子');
   assert.equal(await evaluate("document.querySelector('.chat-import-images li span').textContent"),'synthetic-capture.png');
   assert.equal(await evaluate("document.querySelector('.chat-import-zone .chat-primary').disabled"),false);
-  check('Synthetic PNG File picker handoff preserves text and displays image; no Explorer or OCR claim');
+  check('Synthetic PNG paste hands the text and image to AI extraction');
   await key('k',75,2);
   await type('#capture-input','追加截图文字');
-  await evaluate("(()=>{const canvas=document.createElement('canvas');canvas.width=100;canvas.height=60;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,100,60);const bytes=Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([bytes],'second-synthetic-capture.png',{type:'image/png'}));const input=document.querySelector('.capture-panel input[type=file]');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await pasteCaptureImage('second-synthetic-capture.png');
   await wait("document.querySelectorAll('.chat-import-images li').length===2");
   assert.ok(await evaluate("document.querySelector('#chat-source').value.includes('截图文字种子')&&document.querySelector('#chat-source').value.includes('追加截图文字')"));
   check('Second synthetic File handoff appends image and text to an already mounted import');
@@ -430,7 +474,7 @@ acceptance: try {
   });
   await click('.import-button');
   assert.equal(await evaluate("document.querySelector('.chat-back').textContent.trim()"), '取消', 'the import header exposes a concise cancel action');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].filter(button => !button.closest('details:not([open])')).map(button => button.textContent.trim())"), ['添加附件','语音输入','提取']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.chat-import-zone button')].map(button => button.textContent.trim())"), ['添加附件','提取']);
   assert.equal(await evaluate("document.querySelectorAll('.chat-import-zone input[type=file]').length"),1,'images and documents share one picker');
   assert.ok(await evaluate("Boolean(document.querySelector('.chat-options:not([open]) input[type=date]'))"), 'reference date is tucked into closed options');
   assert.equal(await evaluate("document.querySelector('.chat-import-workspace > details:last-child > summary')?.textContent"),'详细介绍');
@@ -438,7 +482,7 @@ acceptance: try {
   for (const width of [1200, 520]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
     const stacked = await evaluate("document.querySelector('.chat-import-preview').offsetTop > document.querySelector('.chat-import-zone').offsetTop");
-    assert.equal(stacked, width === 520);
+    assert.equal(stacked, true);
     assert.ok(await evaluate("document.querySelector('.chat-import').scrollWidth <= document.querySelector('.chat-import').clientWidth + 1"));
     await screenshot(`import-simplified-${width}`);
   }
@@ -487,23 +531,26 @@ acceptance: try {
   await wait("document.querySelector('.chat-import-preview input[aria-label=事项内容]')?.value.includes('云端联调会议') || document.querySelector('.chat-import-preview').textContent.includes('云端联调会议')");
   assert.match(await evaluate("document.querySelector('.chat-status').textContent"), /GLM-5\.3-Flash/);
   assert.deepEqual(await saved(), beforeCloudImport, 'cloud results wait for explicit confirmation');
+  await click('.chat-reopen-source');
   await selectImportModel('deepseek-flash');
   await click('.chat-import-zone .chat-primary');
   await wait("window.interactionCheck.chatInputs.at(-1)?.model === 'deepseek-flash'");
-  await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
+  await click('.chat-reopen-source');
   await selectImportModel('local');
   await click('.chat-import-zone .chat-primary');
   await wait("!window.interactionCheck.chatInputs.at(-1)?.model");
-  await wait("!document.querySelector('.chat-import-zone .chat-primary').disabled");
-  await selectImportModel('recommended');
-  await type('#chat-source','原有的文字草稿');
+  await click('.chat-reopen-source');
+  await click('.chat-heading-actions button:first-child');
+  await type('#capture-input','原有的文字草稿');
   await click('.chat-voice-action');
   await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
   await click('.chat-voice-action');
-  await wait("document.querySelector('#chat-source').value.includes('云端联调会议')");
-  await wait("document.querySelector('.chat-import-preview').textContent.includes('云端联调会议') || document.querySelector('.chat-import-preview input[aria-label=事项内容]')?.value.includes('云端联调会议')");
+  await wait("document.querySelector('#capture-input').value.includes('云端联调会议')");
+  await wait("document.querySelector('.capture-ai-preview .chat-preview-title input[type=text]')?.value.includes('云端联调会议')");
   assert.match(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source"), /原有的文字草稿.*云端联调会议/s);
   assert.equal(await evaluate("window.interactionCheck.chatInputs.at(-1).sourceKind"), 'voice');
+  assert.equal(await evaluate("window.interactionCheck.chatInputs.at(-1).model"), 'recommended');
+  assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月8日15:00在K317召开云端联调会议。');
   assert.deepEqual(await saved(), beforeCloudImport, 'voice import waits for explicit confirmation');
   await click('.chat-voice-action');
   await wait("document.querySelector('.chat-voice-cancel')");
@@ -516,13 +563,13 @@ acceptance: try {
   await wait(`window.interactionCheck.voiceActions.at(-1)?.discard === true &&
     window.interactionCheck.voiceActions.at(-1)?.requestId === ${JSON.stringify(hiddenVoiceRequest)}`);
   await click('.chat-heading-actions button:first-child');
-  check('Voice completion fills preview automatically; cancellation and switching to quick capture both stop recording');
+  check('Windows dictation feeds the recommended model inside quick recording, and leaving quick recording cancels the microphone');
   await click('.chat-back');
   await evaluate("sessionStorage.setItem('chat-check-deepseek-voice', '1')");
   await click('.import-button');
-  await evaluate("document.querySelector('.chat-options').open=true");
-  await wait("document.querySelector('.chat-options select[aria-label=语音转写方式]')?.value === 'deepseek'");
-  await type('#chat-source','DeepSeek 转写前的草稿');
+  await click('.chat-heading-actions button:first-child');
+  await wait("document.querySelector('.capture-panel select[aria-label=语音转写方式]')?.value === 'deepseek'");
+  await type('#capture-input','DeepSeek 转写前的草稿');
   await click('.chat-voice-action');
   await wait("document.querySelector('.chat-voice-action').textContent.includes('结束录音')");
   await delay(550);
@@ -530,12 +577,12 @@ acceptance: try {
   await click('.chat-voice-action');
   await wait("window.interactionCheck.voiceUploads.at(-1)?.wav && window.interactionCheck.voiceUploads.at(-1)?.samples > 0");
   await wait("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source.includes('DeepSeek 转写前的草稿')");
-  await wait("document.querySelector('.chat-import-preview input[type=text]')?.value.includes('云端联调会议')");
+  await wait("document.querySelector('.capture-ai-preview input[type=text]')?.value.includes('云端联调会议')");
   assert.deepEqual(await saved(),beforeCloudImport,'DeepSeek voice results wait for confirmation');
   await click('.chat-voice-action');
   await wait("document.querySelector('.chat-voice-cancel')");
   await click('.chat-voice-cancel');
-  await wait("document.querySelector('.chat-status').textContent.includes('录音已取消')");
+  await wait("document.querySelector('.capture-voice-status').textContent.includes('录音已取消')");
   assert.equal(await evaluate('window.interactionCheck.voiceUploads.length'),1,'cancelled audio is not sent');
   await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output'); sessionStorage.removeItem('chat-check-deepseek-voice')");
   check('DeepSeek uses a valid WAV from the synthetic microphone and automatically fills the preview');
@@ -578,6 +625,7 @@ acceptance: try {
     assert.equal(await evaluate('window.interactionCheck.chatInputs.length'), start+1);
     await evaluate("document.querySelectorAll('.chat-preview-title input[type=checkbox]')[1].click()");
     await wait("!document.querySelector('.chat-schedule-conflicts')");
+    await click('.chat-reopen-source');
     await type('#chat-source','');
     await evaluate("sessionStorage.setItem('chat-check-vision-failure','1'); sessionStorage.setItem('chat-check-model-output','{\"events\":[]}')");
     await click('.chat-import-zone .chat-primary');

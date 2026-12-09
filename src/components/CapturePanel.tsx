@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { parseCapture, readyCapture, type CaptureDraft } from '../captureModel';
 import { quadrantNames, quadrants, type QuadrantType, type MemoPeriod } from '../types';
+import { useCaptureVoice } from '../useCaptureVoice';
+import { ChatImportPanel, type ImportContext } from './ChatImportPanel';
 import './capture.css';
 
 export interface CaptureSeed { text: string; referenceDate?: string; source?: string; files?: File[]; nativeId?: string }
@@ -9,16 +11,18 @@ interface Props {
   onClose: () => void;
   onSave: (drafts: CaptureDraft[]) => Promise<number>;
   onOpenImport: (seed: CaptureSeed) => void;
+  importContext: ImportContext;
 }
-export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpenImport }: Props) {
+const captureLimit = 12000;
+export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpenImport, importContext }: Props) {
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<CaptureDraft[]>([]);
   const [batch, setBatch] = useState<'split' | 'one'>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [request, setRequest] = useState<{ text: string; transcribed: boolean }>();
   const field = useRef<HTMLTextAreaElement>(null);
   const zone = useRef<HTMLElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
   const composing = useRef(false);
   const reference = useRef({ today, contextDate });
@@ -31,14 +35,26 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
   const changeText = (value: string) => {
     if (!text.trim()) reference.current = { today, contextDate };
     setText(value); setBatch(undefined); setMessage('');
+    setRequest(undefined);
     setDrafts(value.trim() ? parse(value) : []);
   };
+  const voice = useCaptureVoice(open, transcript => {
+    const value = [text.trim(), transcript].filter(Boolean).join('\n\n');
+    if (value.length > captureLimit) {
+      setMessage('加入语音后超过 12,000 字，请缩短正文后重试。');
+      return;
+    }
+    changeText(value);
+    setRequest({ text: value, transcribed: true });
+  });
+  const locked = busy || Boolean(voice.stage);
   useEffect(() => { if (open && !text.trim()) reference.current = { today, contextDate }; }, [open]);
   useEffect(() => { if (open && !busy) field.current?.focus(); }, [open, busy]);
+  useEffect(() => { if (!open) setRequest(undefined); }, [open]);
   useLayoutEffect(() => {
     const el = zone.current;
     const receive = (event: Event) => {
-      if (saving.current) return;
+      if (saving.current || field.current?.disabled) return;
       const { id, text: value } = (event as CustomEvent<{ id?: string; text?: string }>).detail;
       if (id) importRef.current({ text: field.current?.value ?? '', nativeId: id });
       else if (value) changeText([field.current?.value ?? '', value].filter(Boolean).join('\n'));
@@ -47,9 +63,9 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
     return () => el?.removeEventListener('focus-matrix:file-drop', receive);
   }, [today, contextDate]);
   const patch = (index: number, update: Partial<CaptureDraft>) => setDrafts(current => current.map((draft, i) => i === index ? { ...draft, ...update, error: undefined } : draft));
-  const valid = drafts.length > 0 && drafts.every(readyCapture) && !choose && !long;
+  const valid = !request && drafts.length > 0 && drafts.every(readyCapture) && !choose && !long;
   const save = async () => {
-    if (saving.current || !valid || composing.current) return;
+    if (saving.current || locked || !valid || composing.current) return;
     saving.current = true; setBusy(true); setMessage('正在保存…');
     try {
       const count = await onSave(drafts);
@@ -60,30 +76,48 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
   };
   return <section ref={zone} hidden={!open} className="capture-panel" aria-label="快速记录 Capture"
     onDragOver={event => event.preventDefault()} onDrop={event => {
-      event.preventDefault(); if (saving.current) return;
+      event.preventDefault(); if (saving.current || locked) return;
       const files = Array.from(event.dataTransfer.files);
       if (files.length) onOpenImport({ text, files });
       else changeText([text, event.dataTransfer.getData('text/plain')].filter(Boolean).join('\n'));
     }} onPaste={event => {
       const files = Array.from(event.clipboardData.files);
-      if (files.length) { event.preventDefault(); if (!saving.current) onOpenImport({ text, files }); }
+      if (files.length) { event.preventDefault(); if (!saving.current && !locked) onOpenImport({ text, files }); }
     }}>
-    <div className="capture-heading"><label htmlFor="capture-input">快速记录</label></div>
-    <textarea ref={field} id="capture-input" aria-label="快速记录内容" rows={2} maxLength={12000} value={text} disabled={busy}
-      placeholder="写下要安排的事情…"
+    <div className="capture-heading"><label htmlFor="capture-input">文字记录</label></div>
+    <textarea ref={field} id="capture-input" aria-label="快速记录内容" rows={2} maxLength={captureLimit} value={text} disabled={locked}
+      placeholder="写下要安排的事情，或使用语音输入…"
       onChange={event => changeText(event.target.value)}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onKeyDown={event => {
-        if (event.key === 'Escape' && !composing.current && !busy) { event.preventDefault(); onClose(); }
+        if (event.key === 'Escape' && !composing.current && !locked) { event.preventDefault(); onClose(); }
         if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
         event.preventDefault(); if (!event.repeat) void save();
       }} />
-    {choose && <div className="capture-batch-choice" role="group" aria-label="多行文字处理方式"><span>这段文字包含多行，请选择处理方式。</span>
-      <button type="button" data-capture-split onClick={() => { setBatch('split'); setDrafts(parse(text, 'split')); }}>按行预览待办</button>
-      <button type="button" onClick={() => { setBatch('one'); setDrafts(parse(text, 'one')); }}>作为一条记录</button>
-      <button type="button" onClick={() => onOpenImport({ text })}>整段提取关键事项</button></div>}
-    {long && <p className="capture-message">长文请使用“提取关键事项”，保留通知中的多日期、多时间和原文依据。</p>}
-    {!choose && !long && <div className="capture-rows" aria-live="polite">{drafts.map((draft, index) => <div className="capture-row" key={index}>
+    <div className="capture-input-actions">
+      {open && <button type="button" className="chat-voice-action"
+        disabled={busy || voice.available === undefined || voice.stage === 'starting' || voice.stage === 'transcribing'}
+        onClick={() => voice.stage === 'recording' ? voice.finish() : void voice.start(() => {
+          setMessage('');
+          setRequest(undefined);
+        })}>
+        {voice.stage === 'recording' ? '结束录音并提取' : '语音输入'}
+      </button>}
+      {open && voice.canCancel && <button type="button" className="chat-voice-cancel"
+        onClick={() => void voice.cancel()}>{voice.stage === 'recording' ? '取消录音' : '取消转写'}</button>}
+      {open && <select aria-label="语音转写方式" value={voice.provider} disabled={locked || voice.available === undefined}
+        onChange={event => voice.select(event.target.value === 'deepseek' ? 'deepseek' : 'windows')}>
+        <option value="deepseek" disabled={!voice.available}>DeepSeek ASR</option>
+        <option value="windows">Windows 本机听写</option>
+      </select>}
+      <button type="button" className="capture-ai" disabled={locked || !text.trim() || !!request}
+        onClick={() => { setMessage(''); setRequest({ text, transcribed: false }); }}>AI提取</button>
+    </div>
+    {voice.message && <p role="status" className="capture-message capture-voice-status">{voice.message}</p>}
+    {!request && choose && <div className="capture-batch-choice" role="group" aria-label="多行文字处理方式"><span>这段文字包含多行，请选择处理方式。</span>
+      <button type="button" data-capture-split disabled={locked} onClick={() => { setBatch('split'); setDrafts(parse(text, 'split')); }}>按行预览待办</button>
+      <button type="button" disabled={locked} onClick={() => { setBatch('one'); setDrafts(parse(text, 'one')); }}>作为一条记录</button></div>}
+    {!request && !choose && !long && <div className="capture-rows" aria-live="polite" inert={locked}>{drafts.map((draft, index) => <div className="capture-row" key={index}>
       <input aria-label="事项内容" value={draft.title} disabled={busy} onChange={event => patch(index, { title: event.target.value })} />
       <div className="capture-fields">
         <label>保存到<select aria-label="保存目标" value={draft.target} disabled={busy} onChange={event => patch(index, { target: event.target.value as CaptureDraft['target'], date: draft.date || contextDate || today, suggestedDate: true })}>
@@ -103,12 +137,13 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
       {draft.target === 'agenda' && !draft.startTime && <small>未指定具体时间，保存后显示在早上／下午／晚上的对应时段。</small>}
       {draft.startTime && draft.endTime && draft.endTime < draft.startTime && <small>次日 {draft.endTime} 结束</small>}
     </div>)}</div>}
-    <footer className="capture-footer"><div><button type="button" disabled={busy} onClick={() => picker.current?.click()}>图片 / 截图</button>
-      <button type="button" disabled={busy} onClick={() => onOpenImport({ text })}>提取关键事项</button>
-      <input ref={picker} type="file" hidden multiple accept="image/png,image/jpeg,image/webp" onChange={event => {
-        const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = '';
-        if (files.length) onOpenImport({ text, files });
-      }} /></div><button type="button" className="capture-save" disabled={busy || !valid} onClick={() => void save()}>{busy ? '保存中…' : `确认保存${drafts.length ? ` ${drafts.length} 条` : ''}`}</button></footer>
-    <p role="status" className="capture-message">{message || 'Enter 确认 · Shift+Enter 换行 · Ctrl+K 快速记录'}</p>
+    {!request && <footer className="capture-footer"><button type="button" className="capture-save" disabled={locked || !valid} onClick={() => void save()}>{busy ? '保存中…' : `确认保存${drafts.length ? ` ${drafts.length} 条` : ''}`}</button></footer>}
+    {open && request && <ChatImportPanel {...importContext} today={today} quick={request} onImport={async (entries, layouts) => {
+      const count = await importContext.onImport(entries, layouts);
+      changeText('');
+      setMessage(count ? `已保存 ${count} 条记录。` : '相同事项已存在，没有新增。');
+      return count;
+    }} />}
+    {!request && <p role="status" className="capture-message">{message || (long ? '长文字可使用 AI提取。' : 'Enter 确认 · Shift+Enter 换行 · Ctrl+K 快速记录')}</p>}
   </section>;
 }

@@ -45,7 +45,7 @@ export function TitleBar({ navigation, onSettings, today, calendarOpen, onCalend
       {navigation}
     </div>
     <div className="title-actions">
-      <button ref={importButtonRef} title="导入信息 · Ctrl+K 快速记录" className="history-button import-button" type="button" disabled={disabled || !onImport} onClick={onImport}>导入信息</button>
+      <button ref={importButtonRef} title="AI提取 · Ctrl+K 快速记录" className="history-button import-button" type="button" disabled={disabled || !onImport} onClick={onImport}>AI提取</button>
       <button className="history-button save-version-button" type="button" disabled={disabled || saving} onClick={onSave}
         aria-label="保存待办版本" title="保存待办，可在历史中恢复 (Ctrl+S)">
         <span>{saving ? '保存中…' : '保存'}</span>

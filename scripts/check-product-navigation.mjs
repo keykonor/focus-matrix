@@ -108,12 +108,12 @@ try {
   assert.equal(navigation.errorText, undefined);
   await wait("document.querySelector('.import-button')?.disabled === false");
   const actionLabels = () => evaluate("[...document.querySelectorAll('.title-actions button')].map(button => button.textContent.trim())");
-  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '⚙']);
+  assert.deepEqual(await actionLabels(), ['AI提取', '保存', '⚙']);
   assert.equal(await evaluate("document.querySelector('.title-bar .title-status') === null"), true);
 
   await click('.calendar-button');
   await wait("document.querySelector('.calendar-panel')");
-  assert.deepEqual(await actionLabels(), ['导入信息', '保存', '⚙']);
+  assert.deepEqual(await actionLabels(), ['AI提取', '保存', '⚙']);
   await click('.import-button');
   await wait("document.querySelector('.chat-import')");
   await click('.chat-back');

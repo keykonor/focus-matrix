@@ -6,6 +6,8 @@
 }
 
 .chat-preview-title input[type="checkbox"] { accent-color: var(--brand-accent); }
+.chat-preview-heading-actions { display: flex; align-items: center; gap: 8px; }
+.chat-preview-retry { margin-top: 8px; }
 
 .chat-options, .chat-row-options, .chat-preview-meta {
   margin: 8px 0 0;
