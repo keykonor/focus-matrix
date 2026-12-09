@@ -9,6 +9,8 @@ const RUNNER: &str = concat!(
 );
 const PROMPT: &str = r#"从文字、图片或文档中提取适合导入日历的事项。先匹配日期和时间，再查找与这段时间对应的事项、地点、地址、需要提前准备的东西和提醒。材料有多段时间时，各自对应各自的事项和信息。reference 和 referenceTime 是参考日期和时分，calendar 是星期日期对照。
 
+同一批有文字和图片时，两部分都要识别。能互相补充的线索关联到对应事项，图文里的安排有冲突时分别保留，让用户判断。网页只使用已经读取到的正文，打不开或要求登录的链接略过，继续识别其他材料。
+
 同一天的安排时间相同或重叠时，比较是否为同一地点。地点不同属于时间冲突，把两件事分别放入 events，保留各自的日期、时间、地点和准备事项，让导入预览同时展示并由用户选择。同一地点且确为同一安排的重复描述可以合并。地点不明时留空。
 
 用 JSON 给出 events，包含标题 title，可附 kind（event 或 deadline）、date（YYYY-MM-DD）、time 和 end（HH:mm）、period（morning、afternoon 或 evening）、location、address、preparation、remindMinutes、repeat（daily 或 weekly）、dateStatus（ambiguous）和原文 source。全天可用 allDay。图片可附 imageSources 转写。"#;

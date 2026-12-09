@@ -75,18 +75,18 @@ function Screenshot({ file, index }: { file: File; index: number }) {
   </button> : null;
 }
 
-function ConflictTable({ title, rows, confirmed = false }: { title: string; rows: ImportConflictRow[]; confirmed?: boolean }) {
+function ConflictList({ title, rows, confirmed = false }: { title: string; rows: ImportConflictRow[]; confirmed?: boolean }) {
   if (!rows.length) return null;
-  return <div className="chat-schedule-conflicts" data-confirmed={confirmed}>
-    <table className="chat-conflict-table">
-      <caption>{title}</caption>
-      <thead><tr><th scope="col">日期</th><th scope="col">时间段</th><th scope="col">事项</th></tr></thead>
-      <tbody>{rows.map((row, index) => <tr key={index}>
-        <td><time dateTime={row.date}>{row.date}</time></td><td>{row.time}</td>
-        <td>{row.text}{row.source !== 'calendar' && <small>{row.source === 'batch' ? '本批待导入' : '备忘录'}</small>}</td>
-      </tr>)}</tbody>
-    </table>
-  </div>;
+  return <section className="chat-schedule-conflicts" aria-label={title} data-confirmed={confirmed}>
+    <strong>{title}</strong>
+    <ul className="chat-conflict-list">
+      {rows.map((row, index) => <li key={index}>
+        <time dateTime={row.date}>{row.date}</time>
+        <span className="chat-conflict-time">{row.time}</span>
+        <div className="chat-conflict-text">{row.text}{row.source !== 'calendar' && <small>{row.source === 'batch' ? '本批待导入' : '备忘录'}</small>}</div>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_AGENDA, existingFingerprints, suspended, onImport, onUndo }: Props) {
@@ -96,6 +96,8 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
   const [sourceSnapshot, setSourceSnapshot] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [linkNotice, setLinkNotice] = useState(false);
+  const linkNoticeTimer = useRef<number | undefined>(undefined);
   const [downloadingModel, setDownloadingModel] = useState(false);
   const [catalog, setCatalog] = useState<CloudChatModel[]>();
   const [selectedModel, setSelectedModel] = useState<string>();
@@ -147,6 +149,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
     mounted.current = true;
     return () => {
       mounted.current = false;
+      window.clearTimeout(linkNoticeTimer.current);
       if (active.current) void abortExtraction(active.current);
       const current = recording.current;
       if (current) {
@@ -198,7 +201,10 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
     setSourceSnapshot('');
     setPreview([]);
     setLayoutChoices({});
-    let cloud = model !== 'local' && navigator.onLine !== false;
+    window.clearTimeout(linkNoticeTimer.current);
+    setLinkNotice(false);
+    const online = navigator.onLine !== false;
+    let cloud = model !== 'local' && online;
     let usedLocalFallback = model !== 'local' && !cloud;
     const signal = request.controller.signal;
     const usedModels = new Set<string>();
@@ -216,8 +222,12 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
       } finally { request.native = false; }
     };
     try {
-      const source = navigator.onLine === false ? sourceText : await expandScheduleLinks(sourceText, signal);
+      const { text:source, unreadable } = await expandScheduleLinks(sourceText, signal, online);
       if (!current()) return;
+      if (unreadable) {
+        setLinkNotice(true);
+        linkNoticeTimer.current = window.setTimeout(() => setLinkNotice(false), 1000);
+      }
       let rawSource = source;
       const queued = imageQueue.current;
       const sources: { name?: string; text: string }[] = [{ text:source }];
@@ -597,6 +607,7 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
           </button>}
       </div>
       <p role="status" className="chat-status" data-busy={busy}>{message}</p>
+      {linkNotice && <div role="status" className="save-notice chat-link-notice">无法打开链接</div>}
       {images.length > 0 && <ul className="chat-import-images" aria-label="待提取截图">
         {images.map((file, index) => <li key={index}><Screenshot file={file} index={index} /><span>{file.name}</span>
           <button type="button" aria-label={'移除截图 ' + (index + 1)} disabled={inputLocked}
@@ -634,8 +645,8 @@ export function ChatImportPanel({ today, seed, memos, schedules, agenda = EMPTY_
             {entry.repeat && ` · ${entry.repeat === 'daily' ? '每天' : '每周'}重复`}{entry.hour !== undefined && entry.remindMinutes !== undefined &&
               ` · ${entry.remindMinutes ? `提前 ${entry.remindMinutes} 分钟提醒` : '到点提醒'}`}</p>
           {conflict && <>
-            <ConflictTable title="时间重叠" rows={conflict.overlaps} confirmed />
-            <ConflictTable title="同一时段待核对" rows={conflict.needsReview} />
+            <ConflictList title="时间重叠" rows={conflict.overlaps} confirmed />
+            <ConflictList title="同一时段待核对" rows={conflict.needsReview} />
           </>}
           <details className="chat-row-options">
             <summary>编辑</summary>

@@ -41,6 +41,7 @@ const interactionCheck = {
   linkOpens: [] as string[],
   cancelledChatRequests: [] as string[],
   chatInputs: [] as unknown[],
+  scheduleLinks: [] as string[],
   voiceActions: [] as unknown[],
   voiceUploads: [] as { wav: boolean; samples: number }[],
   readerQuestions: [] as unknown[],
@@ -64,7 +65,13 @@ mockIPC(async (command, payload) => {
     if (sessionStorage.getItem('reader-check-model-fail')) throw Error('Simulated model unavailable');
     return '评审会在 K317 会议室。';
   }
-  if (command === 'read_schedule_link') return { url: payload?.url, html: true, body: '<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
+  if (command === 'read_schedule_link') {
+    const url = String(payload?.url);
+    interactionCheck.scheduleLinks.push(url);
+    if (url.endsWith('/private')) throw Error('网页返回 HTTP 403');
+    if (url.endsWith('/sign-in')) return { url, html:true, body:'<main>请登录<form><input type="password"></form></main>' };
+    return { url, html:true, body:'<article><p>明天下午三点开会</p></article><script>不得提取</script>' };
+  }
   if (command === 'get_cloud_chat_models') return {
     models: sessionStorage.getItem('chat-check-cloud-model') === '1' ? [
       { id:'glm-5.3-flash', label:'GLM-5.3-Flash', provider:'zhipu', available:true, vision:true },

@@ -530,12 +530,15 @@ try {
   await evaluate("sessionStorage.removeItem('chat-check-cloud-model'); sessionStorage.removeItem('chat-check-model-output'); sessionStorage.removeItem('chat-check-deepseek-voice')");
   check('DeepSeek uses a valid WAV from the synthetic microphone and automatically fills the preview');
   check('Configured cloud extraction routes to GLM, preserves confirmation, and can switch to the local model');
-  await regression('a screenshot uses one vision call and falls back to local OCR only on failure', async () => {
+  await regression('unreadable links do not block a mixed image and text import or its conflicts', async () => {
     await click('.chat-back');
     await evaluate("sessionStorage.setItem('chat-check-cloud-model', '1')");
     await click('.import-button');
     await wait("document.querySelector('.chat-model-select').value === 'recommended'");
-    const visualResult = { events:[{kind:'deadline',title:'初稿',date:'2026-11-17',time:'00:00'}] };
+    const visualResult = { events:[
+      {kind:'event',title:'图中活动',date:'2026-12-12',time:'14:00',end:'15:00',location:'西厅'},
+      {kind:'event',title:'文字排期',date:'2026-12-12',time:'14:00',end:'15:00',location:'东厅'},
+    ] };
     await evaluate(`(async () => {
       sessionStorage.setItem('chat-check-model-output', ${JSON.stringify(JSON.stringify(visualResult))});
       const canvas = document.createElement('canvas'); canvas.width=294; canvas.height=51;
@@ -548,12 +551,24 @@ try {
     })()`);
     const before = await saved();
     const start = await evaluate('window.interactionCheck.chatInputs.length');
+    await type('#chat-source','12月12日14:00到15:00在东厅文字排期，材料 https://example.org/private。仍然保留这句。\nhttps://example.org/private\nhttps://example.org/sign-in\nhttps://example.org/notice');
     await wait("!document.querySelector('.chat-import-zone .chat-primary')?.disabled");
+    await evaluate("window.interactionCheck.pause('extract_chat_events')");
     await click('.chat-import-zone .chat-primary');
-    await wait("document.querySelector('.chat-clock-input')?.value === '00:00'");
+    await wait("document.querySelector('.chat-link-notice')?.textContent.includes('无法打开链接') && window.interactionCheck.pending('extract_chat_events') === 1");
+    const request = await evaluate('JSON.parse(window.interactionCheck.chatInputs.at(-1).input)');
+    assert.equal(request.images.length,1);
+    assert.match(request.source,/东厅文字排期.*仍然保留这句/s);
+    assert.match(request.source,/明天下午三点开会/);
+    assert.doesNotMatch(request.source,/example\.org\/(?:private|sign-in)|请登录/);
+    assert.equal(await evaluate("window.interactionCheck.scheduleLinks.filter(url=>url.endsWith('/private')).length"),1);
+    await wait("!document.querySelector('.chat-link-notice')");
+    await evaluate("window.interactionCheck.release('extract_chat_events')");
+    await wait("document.querySelectorAll('.chat-preview-title').length === 2 && document.querySelectorAll('.chat-schedule-conflicts[data-confirmed=true]').length === 2");
     assert.equal(await evaluate('window.interactionCheck.chatInputs.length'), start+1);
-    assert.equal(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).images.length"),1);
-    assert.equal(await evaluate("document.querySelector('.chat-preview-fields input[type=date]').value"),'2026-11-17');
+    await evaluate("document.querySelectorAll('.chat-preview-title input[type=checkbox]')[1].click()");
+    await wait("!document.querySelector('.chat-schedule-conflicts')");
+    await type('#chat-source','');
     await evaluate("sessionStorage.setItem('chat-check-vision-failure','1'); sessionStorage.setItem('chat-check-model-output','{\"events\":[]}')");
     await click('.chat-import-zone .chat-primary');
     await wait("document.querySelector('.chat-clock-input')?.value === '00:00' && document.querySelector('.chat-status').textContent.includes('本地千问')");
@@ -623,7 +638,7 @@ try {
     await evaluate("sessionStorage.removeItem('chat-check-document-events')");
   });
 
-  await regression('Import preview lists the overlapping arrangements in aligned columns', async () => {
+  await regression('Import preview lists the conflict date, time and full-width description on three lines', async () => {
     const previous = await saved();
     const date = '2026-12-09';
     const stamp = '2026-12-06T00:00:00.000Z';
@@ -638,8 +653,8 @@ try {
     await type('#chat-source',entry.source);
     await click('.chat-import-zone .chat-primary');
     await wait("document.querySelector('.chat-preview-title')");
-    const conflictTable = '.chat-schedule-conflicts .chat-conflict-table';
-    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${conflictTable} tbody td')].map(cell=>cell.textContent.trim())`),
+    const conflictRow = '.chat-schedule-conflicts .chat-conflict-list > li';
+    assert.deepEqual(await evaluate(`[...document.querySelector('${conflictRow}').children].map(cell=>cell.textContent.trim())`),
       [date, '14:45–15:15', '已有项目例会，需同步工程进度和验收安排']);
     assert.equal(await evaluate("document.querySelector('.chat-row-options').open"),false);
     await evaluate("document.querySelector('.chat-row-options summary').click()");
@@ -651,8 +666,13 @@ try {
         const view = document.querySelector('.chat-import');
         return fields.length === 2 && Math.abs(fields[0].top-fields[1].top)<1 && Math.abs(fields[0].height-fields[1].height)<1 && view.scrollWidth<=view.clientWidth+1;
       })()`));
+      assert.ok(await evaluate(`(() => {
+        const row=document.querySelector('${conflictRow}');
+        const [date,time,text]=[...row.children].map(cell=>cell.getBoundingClientRect());
+        return date.bottom<=time.top && time.bottom<=text.top && text.width>=row.clientWidth-1;
+      })()`), 'date and time are stacked and the description spans the full card');
       await evaluate("document.querySelector('.chat-import-preview').scrollIntoView({block:'nearest'})");
-      await screenshot(`import-conflict-columns-${width}`);
+      await screenshot(`import-conflict-lines-${width}`);
     }
     await type('.chat-preview-fields input[type=date]','2026-12-10');
     await wait("!document.querySelector('.chat-schedule-conflicts')");

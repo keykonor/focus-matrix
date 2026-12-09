@@ -88,8 +88,8 @@
 .chat-status { margin: 8px 0 0; color: var(--chat-muted); overflow-wrap: anywhere; }
 .chat-status:empty { display: none; }
 .chat-status[data-busy='true'] { font-weight: 600; color: var(--chat-accent); }
-.chat-import-preview ul { display: grid; gap: 8px; list-style: none; padding: 0; margin: 12px 0; }
-.chat-import-preview li { min-width: 0; padding: 10px; border: 1px solid #e4ede6; border-radius: 8px; background: #f3f8f4; }
+.chat-import-preview > ul { display: grid; gap: 8px; list-style: none; padding: 0; margin: 12px 0; }
+.chat-import-preview > ul > li { min-width: 0; padding: 10px; border: 1px solid #e4ede6; border-radius: 8px; background: #f3f8f4; }
 .chat-import-preview input, .chat-import-preview select { padding: 5px 6px; max-width: 100%; }
 .chat-import-preview li > input { width: 100%; }
 .chat-preview-actions { justify-content: space-between; }
