@@ -15,6 +15,22 @@ const deepseek = { ...glm, id:'deepseek-flash', provider:'deepseek', upstream:'d
 const gift = { id:'gift', provider:'zhipu', model_ids:[glm.id,flashx.id], remaining_tokens:16000, expires_at:stamp+240000 };
 const available = () => true;
 
+test('weekly review accepts narrative output from a configured model', async () => {
+  const report = '任务完成\n复核完成。\n\n下周提醒\n准备评审。';
+  const routes = createAiRoutes({
+    catalog: async () => ({ catalog:[deepseek], packs:[] }),
+    reserve: async () => 'reservation',
+    complete: async () => {},
+  }, '结合本周和下周的记录写复盘。', { DEEPSEEK_API_KEY:'fixture' }, async (_url, options) => {
+    assert.match(options.body, /评审/);
+    return Response.json({ choices:[{ message:{ content:report } }] });
+  });
+  const outcome = await routes.extract({ action:'review', selection:'recommended', task:'text',
+    input:{ reference:'2026-12-07', source:'下周评审', calendar:[] } });
+  assert.equal(outcome.status, 200);
+  assert.equal(outcome.body.output, report);
+});
+
 test('chooses an eligible Zhipu gift before paid requests, switching based on task and latency', () => {
   const rows = [deepseek, glm, flashx];
   assert.deepEqual(rankModels(rows,[gift],{task:'document',inputTokens:1000,now:stamp,available}).map(m=>m.id),[flashx.id,glm.id,deepseek.id]);

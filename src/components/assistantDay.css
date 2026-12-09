@@ -33,3 +33,11 @@
 .assistant-day-report textarea { box-sizing: border-box; width: 100%; min-height: 12em; resize: vertical; line-height: 1.65; padding: 12px; margin: 12px 0; }
 .assistant-day [role=alert], .assistant-day [role=status] { margin-top: 8px; }
 .assistant-day [role=alert] { color: #8a402a; }
+.weekly-review h2 { margin: 0; font-size: 20px; }
+.weekly-review textarea { display: block; box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; font: inherit; resize: vertical; }
+.weekly-review .weekly-source { display: block; font-weight: 600; }
+.weekly-file { position: relative; display: inline-block; padding: 6px 9px; border: 1px solid #b9c8ce; border-radius: 4px; cursor: pointer; }
+.weekly-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.weekly-file:focus-within { outline: 2px solid #315e82; }
+.weekly-report { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.weekly-model-note { font-size: 12px; }

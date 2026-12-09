@@ -81,6 +81,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
 
   async function extract(payload) {
     const { selection, task, input } = payload ?? {};
+    const review = payload?.action === 'review';
     const { images, ...text } = input ?? {};
     const vision = images !== undefined;
     if (!tasks.includes(task) || typeof selection !== 'string' ||
@@ -96,7 +97,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     // Reserve a conservative token estimate before consumption can race another function.
     const inputTokens = Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(instructions) + 256 + (images?.length ?? 0) * 4096;
     const choices = rankModels(catalog,packs,{ task,inputTokens,now,available,vision })
-      .filter(model => selection === 'recommended' ? model.provider === 'zhipu' : model.id === selection);
+      .filter(model => selection === 'recommended' ? review || model.provider === 'zhipu' : model.id === selection);
     const deadline = now + 110_000;
     let failure;
     let attempts = 0;
@@ -108,7 +109,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
       if (!reservation) continue;
       attempts++;
       const started = Date.now();
-      let events = null;
+      let output = null;
       let usage = null;
       let status = 503;
       try {
@@ -125,14 +126,20 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
           if (usage) for (const key of Object.keys(aggregateUsage)) {
             if (Number.isSafeInteger(usage[key]) && usage[key] >= 0) aggregateUsage[key] += usage[key];
           }
-          events = eventObject(body.choices?.[0]?.message?.content);
-          if (!events) status = 502;
+          const content = body.choices?.[0]?.message?.content;
+          if (review) {
+            if (typeof content === 'string' && content.trim() && content.length <= 16_000) output = content.trim();
+          } else {
+            const events = eventObject(content);
+            if (events) output = JSON.stringify(events);
+          }
+          if (!output) status = 502;
         } else {
           await response.body?.cancel();
         }
       } catch { status = 503; }
       await store.complete(reservation,{ status, latency:Date.now()-started, usage });
-      if (events) return result(200,{ modelId:model.id, modelLabel:model.label, output:JSON.stringify(events), attempts, usage:aggregateUsage });
+      if (output) return result(200,{ modelId:model.id, modelLabel:model.label, output, attempts, usage:aggregateUsage });
       failure = ({
         401:'模型凭据无效，请核对开放平台 API Key。',
         402:'模型服务余额不足，请核对平台额度。',
@@ -142,7 +149,7 @@ export function createAiRoutes(store, instructions, env = process.env, fetcher =
     }
     return choices.length
       ? result(503,{ error:failure ?? '云端模型暂未返回有效结果，请稍后重试或切换模型。' })
-      : result(503,{ error:selection === 'recommended' ?
+      : result(503,{ error:review ? '已接入的云端模型暂不可用。' : selection === 'recommended' ?
         '智谱推荐模型当前不可用或额度不足，请切换模型。' : '所选云端模型当前不可用或额度不足，请切换模型。' });
   }
 

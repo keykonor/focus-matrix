@@ -8,15 +8,16 @@ import { parseCompletedTasks, type CompletedTaskRecord } from './completedTasks'
 import { parseDiaries } from './diary';
 import { parseMemoSchedules, type DailyMemoSchedules } from './memoSchedule';
 import { parseAgenda, type AgendaData } from './agenda';
+import { parseWeeklyReviews, type WeeklyReviewRecord } from './weeklyReview';
 
 export interface ReadingExcerpt { date: string; text: string; source: string }
-export interface AppData { dailyReports?: Record<string,string>; readingExcerpts?: ReadingExcerpt[]; tasks: Task[]; settings: AppSettings; dailyMemos: DailyMemos; dailyDiaries?: Record<string,string>; dailyMemoSchedules?: DailyMemoSchedules; agenda?: AgendaData; syncMarks?: Record<string,EditMark>; completedTasks?: CompletedTaskRecord[]; taskDay?: string; }
+export interface AppData { weeklyReviews?: Record<string, WeeklyReviewRecord>; dailyReports?: Record<string,string>; readingExcerpts?: ReadingExcerpt[]; tasks: Task[]; settings: AppSettings; dailyMemos: DailyMemos; dailyDiaries?: Record<string,string>; dailyMemoSchedules?: DailyMemoSchedules; agenda?: AgendaData; syncMarks?: Record<string,EditMark>; completedTasks?: CompletedTaskRecord[]; taskDay?: string; }
 export interface LocalDataStore { baseline: AppData | null; }
 interface LoadResult { data: Record<string, unknown> | null; guardDate?: string | null; updateNonce?: string | null; }
 
 export function createDataPatch(previous: AppData | null, next: AppData): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
-  for (const key of ['tasks', 'syncMarks', 'completedTasks', 'taskDay', 'dailyReports', 'readingExcerpts', 'dailyDiaries', 'dailyMemoSchedules', 'agenda'] as const) {
+  for (const key of ['tasks', 'syncMarks', 'completedTasks', 'taskDay', 'dailyReports', 'weeklyReviews', 'readingExcerpts', 'dailyDiaries', 'dailyMemoSchedules', 'agenda'] as const) {
     if (next[key] !== undefined && (!previous || !same(previous[key], next[key]))) patch[key] = next[key];
   }
   const settings = Object.fromEntries(Object.entries(next.settings).filter(([key, value]) =>
@@ -53,7 +54,7 @@ export async function openDataStore(): Promise<{ store: LocalDataStore; data: Ap
     }
   }
   if (raw.readingExcerpts !== undefined && (!Array.isArray(raw.readingExcerpts) || !raw.readingExcerpts.every(item => item && typeof item.date === 'string' && isDateKey(item.date) && typeof item.text === 'string' && typeof item.source === 'string'))) throw Error('阅读摘录无法完整读取');
-  const data: AppData = { tasks, dailyMemos, ...(raw.dailyReports === undefined ? {} : { dailyReports:parseDiaries(raw.dailyReports) }), ...(raw.readingExcerpts === undefined ? {} : {readingExcerpts:raw.readingExcerpts as ReadingExcerpt[]}), ...(raw.dailyDiaries === undefined ? {} : { dailyDiaries: parseDiaries(raw.dailyDiaries) }), settings: parseSettings(raw.settings),
+  const data: AppData = { tasks, dailyMemos, ...(raw.weeklyReviews === undefined ? {} : { weeklyReviews:parseWeeklyReviews(raw.weeklyReviews) }), ...(raw.dailyReports === undefined ? {} : { dailyReports:parseDiaries(raw.dailyReports) }), ...(raw.readingExcerpts === undefined ? {} : {readingExcerpts:raw.readingExcerpts as ReadingExcerpt[]}), ...(raw.dailyDiaries === undefined ? {} : { dailyDiaries: parseDiaries(raw.dailyDiaries) }), settings: parseSettings(raw.settings),
     ...(raw.dailyMemoSchedules === undefined ? {} : { dailyMemoSchedules: parseMemoSchedules(raw.dailyMemoSchedules) }),
     ...(raw.agenda === undefined ? {} : { agenda: parseAgenda(raw.agenda) }),
     syncMarks: (raw.syncMarks ?? {}) as Record<string, EditMark>,

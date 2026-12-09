@@ -95,3 +95,11 @@ pub async fn extract(directory: &Path, selection: String, task: String, input: S
     })).await?;
     Ok(reply.to_string())
 }
+
+pub async fn review(directory: &Path, week: &str, context: &str, instructions: &str) -> Result<Value, String> {
+    let reply = call_runner(directory, json!({
+        "action":"review", "selection":"recommended", "task":"text", "instructions":instructions,
+        "input": { "source":context, "reference":week, "calendar":[] },
+    })).await?;
+    Ok(json!({"report":reply["output"], "modelLabel":reply["modelLabel"]}))
+}

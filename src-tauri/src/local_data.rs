@@ -102,6 +102,13 @@ fn validate(value: &Value) -> Result<(), String> {
             if !crate::history::valid_date(date) || !text.is_string() { return Err("日记数据无法读取，停止写入".into()); }
         }
     }
+    if let Some(weeks) = object.get("weeklyReviews") {
+        for (date, review) in weeks.as_object().ok_or("每周整理记录无法读取")? {
+            if !crate::history::valid_date(date) || !["source", "report", "modelLabel"].iter().all(|key| review[*key].is_string()) {
+                return Err("每周整理记录格式错误，停止写入".into());
+            }
+        }
+    }
     if let Some(items) = object.get("readingExcerpts") {
         for item in items.as_array().ok_or("阅读摘录格式错误")? {
             if !crate::history::valid_date(item["date"].as_str().unwrap_or("")) || !item["text"].is_string() || !item["source"].is_string() {
@@ -131,7 +138,7 @@ fn commit(root: &Path, patch: Value) -> Result<(), String> {
     let before = current.clone();
     let updates = patch.as_object().ok_or("Invalid local patch")?;
     for (key, value) in updates {
-        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "dailyReports", "readingExcerpts", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
+        if !["tasks", "settings", "dailyMemos", "dailyDiaries", "dailyMemoSchedules", "dailyReports", "weeklyReviews", "readingExcerpts", "agenda", "syncMarks", "completedTasks", "taskDay"].contains(&key.as_str()) {
             return Err("Unsupported local data field".into());
         }
         if key == "settings" {

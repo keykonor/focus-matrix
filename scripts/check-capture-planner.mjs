@@ -866,6 +866,35 @@ acceptance: try {
     await press('.assistant-day button','保存日报');
     await wait("Object.values(JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyReports??{}).some(t=>t.includes('K317'))");
   });
+  await regression('Weekly review imports a checklist, combines calendar evidence and survives reload', async () => {
+    const openWeek = () => evaluate("[...document.querySelectorAll('.assistant-navigation button')].find(button=>button.textContent==='每周整理').click()");
+    await openWeek();
+    await wait("document.querySelector('.weekly-review textarea')");
+    assert.equal(await evaluate("[...document.querySelectorAll('.assistant-navigation button')].some(button=>button.textContent==='规划')"), false);
+    await evaluate(`(() => {
+      const field = document.querySelector('.weekly-file input');
+      const drop = new DataTransfer();
+      drop.items.add(new File(['[x] 已完成项目复核\\n[ ] 下周跟进'], 'weekly.txt', {type:'text/plain'}));
+      field.files = drop.files;
+      field.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await wait("document.querySelector('.weekly-review textarea').value.includes('已完成项目复核')");
+    const previous = await saved();
+    await click('.weekly-review button.primary');
+    await wait("document.querySelector('.weekly-report')?.textContent.includes('下周提醒')");
+    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).weeklyReviews");
+    const review = await evaluate('window.interactionCheck.weeklyReviewRequests.at(-1)');
+    assert.match(review.补充任务清单, /已完成项目复核/);
+    assert.ok(Array.isArray(review.本周日程) && Array.isArray(review.下周日程));
+    assert.deepEqual((await saved()).tasks, previous.tasks);
+    assert.deepEqual((await saved()).agenda, previous.agenda);
+    await send('Page.reload');
+    await wait("document.querySelector('.calendar-button')?.disabled===false && document.querySelector('.assistant-navigation')");
+    await openWeek();
+    await wait("document.querySelector('.weekly-report')?.textContent.includes('下周提醒')");
+    assert.ok(await evaluate("document.querySelector('.weekly-review textarea').value.includes('已完成项目复核')"));
+    await screenshot('weekly-review-acceptance');
+  });
   const unexpected=errors.filter(e=>!e.includes('Simulated')&&!e.includes('写入失败')&&!e.includes('日程批次保存失败')&&!e.includes('快速记录保存失败'));
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(failures,[],'browser product regressions');

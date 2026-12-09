@@ -6,6 +6,7 @@ import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
 import { AssistantReader } from './components/AssistantReader';
 import { AssistantDay } from './components/AssistantDay';
+import { WeeklyReview } from './components/WeeklyReview';
 import { dateTargetAt, placeBoardEvent, placeBoardTask, placementLabel, type BoardDateTarget } from './boardPlacement';
 import { assistantImport, undoAssistantImport } from './assistantImport';
 import './assistant.css';
@@ -52,7 +53,7 @@ export default function App() {
   const [dailyDiaries, setDailyDiaries] = useState<Record<string,string>>({});
   const [dailyMemoSchedules, setDailyMemoSchedules] = useState<DailyMemoSchedules>();
   const [agenda, setAgenda] = useState<AgendaData>();
-  const [section, setSection] = useState<'today'|'reader'|'plan'|'report'>('today');
+  const [section, setSection] = useState<'today'|'reader'|'week'|'report'>('today');
   const [dayDate, setDayDate] = useState<string>();
   const [calendarOnly, setCalendarOnly] = useState(false);
   const [wideWindow, setWideWindow] = useState(() => window.matchMedia(wideWindowQuery).matches);
@@ -60,7 +61,7 @@ export default function App() {
   const datePanel = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ date: string; mode: MemoSchedule['mode'] }>();
   const [readerOpened, setReaderOpened] = useState(false);
-  const readerReturn = useRef<'today' | 'plan' | 'report'>('today');
+  const readerReturn = useRef<'today' | 'week' | 'report'>('today');
   const splitView = wideWindow || maximized;
   const monthPreview = maximized;
   const showCalendarOnly = !splitView && calendarOnly;
@@ -83,6 +84,7 @@ export default function App() {
       window.removeEventListener('resize', updateWindowMode);
     };
   }, []);
+  const [weeklyReviews, setWeeklyReviews] = useState<AppData['weeklyReviews']>();
   const [dailyReports, setDailyReports] = useState<AppData['dailyReports']>();
   const [readingExcerpts, setReadingExcerpts] = useState<AppData['readingExcerpts']>();
   const [importOpen, setImportOpen] = useState(false);
@@ -111,7 +113,7 @@ export default function App() {
   const storeRef = useRef<LocalDataStore | null>(null);
   const updatingRef = useRef(false);
   const rolloverGuard = useRef<string | null>(null);
-  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
+  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closingRef = useRef(false);
@@ -130,7 +132,7 @@ export default function App() {
   const protectInteraction = (event: SyntheticEvent) => {
     if (!canEdit()) { event.preventDefault(); event.stopPropagation(); }
   };
-  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
+  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
 
   const flushSave = useCallback(async (forUpdate = false, allowRollover = true) => {
     if (restoringRef.current || (updatingRef.current && !forUpdate)) return false;
@@ -228,7 +230,7 @@ export default function App() {
       setTasks(data.tasks);
       setSettings(data.settings);
       setDailyMemos(data.dailyMemos);
-      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setReadingExcerpts(data.readingExcerpts);
+      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setWeeklyReviews(data.weeklyReviews); setReadingExcerpts(data.readingExcerpts);
       setDailyMemoSchedules(data.dailyMemoSchedules);
       setAgenda(data.agenda);
       setSyncMarks(data.syncMarks??{});
@@ -432,7 +434,7 @@ export default function App() {
     try {
       await operation;
       dataRef.current = next;
-      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setSaveError(false);
+      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setWeeklyReviews(next.weeklyReviews); setSaveError(false);
     } catch (error) {
       setSaveError(true); logError('日程批次保存失败', error);
       throw new Error('写入失败，请检查本地存储后重试。');
@@ -599,7 +601,7 @@ export default function App() {
     return () => document.removeEventListener('keydown', shortcut);
   }, [canEdit, importOpen]);
 
-  const go = (view: 'today' | 'plan' | 'report') => {
+  const go = (view: 'today' | 'week' | 'report') => {
     if (!canEdit()) return;
     setImportOpen(false);
     setSection(view);
@@ -680,7 +682,7 @@ export default function App() {
         <button className="assistant-reading-entry" type="button" aria-pressed={section === 'reader'} onClick={toggleReader}>AI 阅读</button>
         {section === 'reader' ? <button type="button" onClick={toggleReader}>← 返回</button> :
           <>{section !== 'today' && <button type="button" onClick={() => go('today')}>← 首页</button>}
-          <button type="button" aria-pressed={section === 'plan'} onClick={() => go('plan')}>规划</button>
+          <button type="button" aria-pressed={section === 'week'} onClick={() => go('week')}>每周整理</button>
           <button type="button" aria-pressed={section === 'report'} onClick={() => go('report')}>日报</button></>}
         <button type="button" onClick={() => void toggleWindowSize()}>{maximized ? '退出全屏' : '全屏'}</button>
       </nav>} />
@@ -699,8 +701,13 @@ export default function App() {
         onImport={importChat} onUndo={undoChat} /></div>}
     </main>
     {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader active={section === 'reader' && !importOpen} expanded={splitView} today={today} onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
-    {!importOpen && (section === 'report' || section === 'plan') && <AssistantDay key={section} date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
-      agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} initialView={section} onDateChange={setDayDate} onPlan={planDay}
+    {!importOpen && section === 'week' && <WeeklyReview today={today} tasks={tasks} archived={completedTasks}
+      agenda={agenda} saved={weeklyReviews} onSave={async (week, record) => {
+        const current = dataRef.current;
+        await commitAgenda({ ...current, weeklyReviews: { ...current.weeklyReviews, [week]: record } });
+      }} />}
+    {!importOpen && section === 'report' && <AssistantDay date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
+      agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} onDateChange={setDayDate}
       onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
     <div className="assistant-columns" hidden={section !== 'today' || importOpen}>
       <main className="matrix" hidden={showCalendarOnly} aria-label="艾森豪威尔任务矩阵">

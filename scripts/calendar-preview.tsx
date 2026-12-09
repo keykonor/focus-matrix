@@ -45,6 +45,7 @@ const interactionCheck = {
   voiceActions: [] as unknown[],
   voiceUploads: [] as { wav: boolean; samples: number }[],
   readerQuestions: [] as unknown[],
+  weeklyReviewRequests: [] as unknown[],
   notifications: [] as unknown[],
 };
 Object.assign(window, { interactionCheck });
@@ -64,6 +65,10 @@ mockIPC(async (command, payload) => {
   if (command === 'read_reader_library') {
     if (sessionStorage.getItem('reader-check-offline')) throw Error('Simulated disconnected reader directory');
     return { directory: 'isolated-reader', issues: JSON.parse(sessionStorage.getItem('reader-check-issues') ?? '[]') };
+  }
+  if (command === 'generate_weekly_review') {
+    interactionCheck.weeklyReviewRequests.push(JSON.parse(String(payload?.context)));
+    return { report: '任务完成\n核对进度。\n\n下周提醒\n准备评审。', modelLabel: '隔离测试模型' };
   }
   if (command === 'ask_reader') {
     interactionCheck.readerQuestions.push(structuredClone(payload));
