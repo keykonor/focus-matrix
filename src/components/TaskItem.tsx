@@ -9,7 +9,8 @@ import { taskDocuments, withDocuments, type TaskDocument } from '../taskDocument
 import { dateTargetAt, type BoardDateTarget } from '../boardPlacement';
 import { SubtasksEditor } from './SubtasksEditor';
 import { newSubtask } from '../subtasks';
-import type { AppSettings, QuadrantType, Task } from '../types';
+import { quadrants, type AppSettings, type QuadrantType, type Task } from '../types';
+import { QuickQuadrantPicker } from '../redesign/QuickQuadrantPicker';
 
 interface Props {
   source?: string;
@@ -32,7 +33,14 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
   const [linkError, setLinkError] = useState(false);
   const [imageError, setImageError] = useState('');
   const [addingImage, setAddingImage] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
   const [subtaskFocus, setSubtaskFocus] = useState<string | null>(null);
+  const hoveredQuadrant = useRef<HTMLElement | null>(null);
+  const clearDragPreview = (row: HTMLElement | null) => {
+    row?.classList.remove('is-dragging');
+    hoveredQuadrant.current?.classList.remove('drag-over');
+    hoveredQuadrant.current = null;
+  };
   const text = visibleTaskText(task.text);
   const ids = imageIds(task.text);
   const updateText = (value: string, images = imageIds(taskRef.current.text), documents = taskDocuments(taskRef.current.text), commit = false) => {
@@ -101,11 +109,25 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
     return () => observer.disconnect();
   }, []);
 
-  return <div className={`task-item${task.completed ? ' is-complete' : ''}`} data-task-id={task.id}>
+  return <div className={`task-item${task.completed ? ' is-complete' : ''}${fileDragOver ? ' file-drag-over' : ''}`} data-task-id={task.id}>
     <span className="drag-handle" draggable={false} title={onPlace ? '拖到其他象限或右侧日程' : '拖动到其他象限'} aria-label="拖动任务"
       onPointerDown={event=>{dragStart.current={x:event.clientX,y:event.clientY};event.currentTarget.setPointerCapture(event.pointerId);}}
+      onPointerMove={event=>{
+        const start=dragStart.current;
+        if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)<6)return;
+        const row=event.currentTarget.closest<HTMLElement>('.task-item');
+        row?.classList.add('is-dragging');
+        const section=document.elementFromPoint(event.clientX,event.clientY)?.closest<HTMLElement>('.quadrant');
+        const target=section && section.dataset.quadrant!==task.quadrant ? section : null;
+        if(hoveredQuadrant.current!==target){
+          hoveredQuadrant.current?.classList.remove('drag-over');
+          target?.classList.add('drag-over');
+          hoveredQuadrant.current=target;
+        }
+      }}
       onPointerUp={event=>{
         const start=dragStart.current;dragStart.current=null;
+        clearDragPreview(event.currentTarget.closest<HTMLElement>('.task-item'));
         if(!start||Math.hypot(event.clientX-start.x,event.clientY-start.y)<6)return;
         const target = document.elementFromPoint(event.clientX,event.clientY);
         const section=target?.closest<HTMLElement>('.quadrant');
@@ -113,12 +135,21 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
         if (quadrant) { onMove(task.id, quadrant); return; }
         const date = dateTargetAt(target);
         if (date) onPlace?.(task.id, date);
-      }} onPointerCancel={()=>{dragStart.current=null;}}
+      }} onPointerCancel={event=>{dragStart.current=null;clearDragPreview(event.currentTarget.closest<HTMLElement>('.task-item'));}}
       onDragStart={(event) => { event.dataTransfer.setData('text/task-id', task.id); event.dataTransfer.effectAllowed = 'move'; event.currentTarget.parentElement?.classList.add('is-dragging'); }}
-      onDragEnd={(event) => event.currentTarget.parentElement?.classList.remove('is-dragging')}>⋮⋮</span>
+      onDragEnd={(event) => event.currentTarget.parentElement?.classList.remove('is-dragging')}>
+      <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">
+        <circle cx="3" cy="2.5" r="1.1"/><circle cx="7" cy="2.5" r="1.1"/>
+        <circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/>
+        <circle cx="3" cy="11.5" r="1.1"/><circle cx="7" cy="11.5" r="1.1"/>
+      </svg>
+    </span>
     <input type="checkbox" checked={task.completed} onChange={(event) => onChange(task.id, { completed: event.target.checked })} aria-label={`完成 ${task.text || '任务'}`} />
-    <div className="task-content" onDragOver={event => { if (!event.dataTransfer.types.includes('text/task-id')) event.preventDefault(); }}
+    <div className="task-content"
+      onDragOver={event => { if (!event.dataTransfer.types.includes('text/task-id') && !event.dataTransfer.types.includes('application/x-focus-matrix-plan')) { event.preventDefault(); setFileDragOver(true); } }}
+      onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setFileDragOver(false); }}
       onDrop={event => {
+        setFileDragOver(false);
         if (event.dataTransfer.types.includes('text/task-id') || event.dataTransfer.types.includes('application/x-focus-matrix-plan')) return;
         event.preventDefault(); event.stopPropagation();
         const files = Array.from(event.dataTransfer.files);
@@ -133,6 +164,10 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
         else if (!event.clipboardData.getData('text/plain') && !event.clipboardData.getData('text/html')) { event.preventDefault(); void pasteDocuments(); }
       }}
       onKeyDown={(event) => {
+        if (event.altKey && !event.ctrlKey && !event.metaKey && ['1', '2', '3', '4'].includes(event.key)) {
+          const target = quadrants[Number(event.key) - 1];
+          if (target && target !== task.quadrant) { event.preventDefault(); onMove(task.id, target); return; }
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!imagePending.current) onEnter(task.quadrant, task.id); }
         if (event.key === 'Delete' && !task.text && !task.subtasks?.length && !imagePending.current) { event.preventDefault(); onDelete(task.id); }
       }}
@@ -153,10 +188,17 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
         taskRef.current = { ...taskRef.current, subtasks }; onChange(task.id, { subtasks }, commit);
       }} />
     </div>
-    <button type="button" className="subtask-add-icon" aria-label="添加子任务" title="添加子任务" onMouseDown={event => event.preventDefault()} onClick={() => {
-      const item = newSubtask(); const subtasks = [...(taskRef.current.subtasks ?? []), item];
-      taskRef.current = { ...taskRef.current, subtasks }; onChange(task.id, { subtasks }); setSubtaskFocus(item.id);
-    }}>＋</button>
-    <button type="button" className="delete-button" disabled={addingImage} onClick={() => onDelete(task.id)} aria-label="删除任务" title="删除任务">×</button>
+    <div className="task-row-actions">
+      <button type="button" className="subtask-add-icon" aria-label="添加子任务" title="添加子任务" onMouseDown={event => event.preventDefault()} onClick={() => {
+        const item = newSubtask(); const subtasks = [...(taskRef.current.subtasks ?? []), item];
+        taskRef.current = { ...taskRef.current, subtasks }; onChange(task.id, { subtasks }); setSubtaskFocus(item.id);
+      }}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+      </button>
+      <QuickQuadrantPicker current={task.quadrant} onMove={q => onMove(task.id, q)} />
+      <button type="button" className="delete-button" disabled={addingImage} onClick={() => onDelete(task.id)} aria-label="删除任务" title="删除任务">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      </button>
+    </div>
   </div>;
 }

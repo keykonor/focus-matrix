@@ -38,6 +38,20 @@ export function HistoryModal({ onClose, onSaveVersion, onRestore, navigation }: 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) { event.preventDefault(); onClose(); }
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !busy && list.versions.length > 0) {
+        const index = list.versions.findIndex(v => v.id === selectedId);
+        const nextIndex = event.key === 'ArrowDown'
+          ? Math.min(list.versions.length - 1, Math.max(0, index + 1))
+          : Math.max(0, index < 0 ? 0 : index - 1);
+        const target = list.versions[nextIndex];
+        if (target && target.id !== selectedId) {
+          event.preventDefault();
+          setSelectedId(target.id);
+          setError('');
+          setMessage('');
+        }
+        return;
+      }
       if (event.key !== 'Tab') return;
       const buttons = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], summary, input:not(:disabled)');
       if (!buttons?.length) { event.preventDefault(); return; }
@@ -47,7 +61,7 @@ export function HistoryModal({ onClose, onSaveVersion, onRestore, navigation }: 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, busy]);
+  }, [onClose, busy, list.versions, selectedId]);
   useEffect(() => {
     let active = true;
     setLoadingList(true);
@@ -86,7 +100,9 @@ export function HistoryModal({ onClose, onSaveVersion, onRestore, navigation }: 
     <div className="history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title" tabIndex={-1} ref={dialog}>
       <header className="history-header">
         <div><h2 id="history-title">{embedded ? '历史与仓库' : '待办历史'}</h2><p>按保存日期查看和恢复待办列表</p></div>
-        <button type="button" className="history-close" aria-label="关闭历史记录" disabled={busy} onClick={onClose}>×</button>
+        <button type="button" className="history-close" aria-label="关闭历史记录" disabled={busy} onClick={onClose}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
       </header>
       {navigation?.(busy)}
       <div className="history-toolbar"><span>提交保存后保留 · 历史记录不会自动删除</span>

@@ -21,6 +21,8 @@ import { ChatImportPanel } from './components/ChatImportPanel';
 import { CalendarPanel } from './components/CalendarPanel';
 import { defaultMemoSchedule, type DailyMemoSchedules, type MemoSchedule } from './memoSchedule';
 import { RecordsModal } from './components/RecordsModal';
+import { CommandPalette } from './redesign/CommandPalette';
+import { FocusedQuadrantNav } from './redesign/FocusedQuadrantNav';
 import { rolloverCompletedTasks, type CompletedTaskRecord } from './completedTasks';
 import { CloudShareModal } from './components/CloudShareModal';
 import { useCloudSharing, type CloudDelivery } from './hooks/useCloudSharing';
@@ -103,7 +105,10 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [recordsTab, setRecordsTab] = useState<'history' | 'completed'>('history');
   const [cloudOpen, setCloudOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [focusedQuadrant, setFocusedQuadrant] = useState<QuadrantType | null>(null);
   const [syncMarks,setSyncMarks] = useState<Record<string,EditMark>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
@@ -547,7 +552,7 @@ export default function App() {
       requestAnimationFrame(() => datePanel.current?.querySelector<HTMLButtonElement>('.calendar-day.is-selected')?.focus());
     } else setCalendarOnly(value => section === 'today' ? !value : true);
   };
-  const openHistory = async () => { await flushSave(); setHistoryOpen(true); };
+  const openHistory = async (tab: 'history' | 'completed' = 'history') => { await flushSave(); setRecordsTab(tab); setHistoryOpen(true); };
   const saveVersion = async () => {
     if (hasPendingImages()) throw new Error('图片正在保存，请稍候');
     if (savingVersionRef.current || !canEdit()) throw new Error('正在保存或恢复，请稍后重试');
@@ -594,14 +599,26 @@ export default function App() {
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k' && canEdit()) {
-        event.preventDefault(); if (!importOpen) setImportSeed(undefined); setImportOpen(true); setCaptureOpen(true);
-        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
+      if (!canEdit()) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'k') {
+          event.preventDefault(); setCommandOpen(false);
+          if (!importOpen) setImportSeed(undefined); setImportOpen(true); setCaptureOpen(true);
+          requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
+        } else if (key === 'p' || event.key === '/') {
+          event.preventDefault(); setCommandOpen(open => !open);
+        } else if (key === 's') {
+          event.preventDefault(); void saveFromMain();
+        }
+      } else if (event.key === 'Escape' && focusedQuadrant && !commandOpen && !settingsOpen && !historyOpen && !cloudOpen && !importOpen && section === 'today') {
+        event.preventDefault();
+        setFocusedQuadrant(null);
       }
     };
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
-  }, [canEdit, importOpen]);
+  }, [canEdit, importOpen, focusedQuadrant, commandOpen, settingsOpen, historyOpen, cloudOpen, section]);
 
   const go = (view: 'today' | 'week' | 'report') => {
     if (!canEdit()) return;
@@ -680,7 +697,7 @@ export default function App() {
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
     <div className={splitView ? 'assistant-frame split-view' : 'assistant-frame'}><div className="assistant-surface">
     <TitleBar onSettings={() => setSettingsOpen(true)} importButtonRef={captureButton}
-      today={today} calendarOpen={section === 'today' && showCalendarOnly} onCalendar={toggleCalendar} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
+      today={today} calendarOpen={section === 'today' && showCalendarOnly} onCalendar={toggleCalendar} onCommand={() => setCommandOpen(true)} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
       navigation={<nav className="assistant-navigation" aria-label="工作区">
         <button className="assistant-reading-entry" type="button" aria-pressed={section === 'reader'} onClick={toggleReader}>AI 阅读</button>
         {section === 'reader' ? <button type="button" onClick={toggleReader}>← 返回</button> :
@@ -714,12 +731,19 @@ export default function App() {
       agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} onDateChange={setDayDate}
       onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
     <div className="assistant-columns" hidden={section !== 'today' || importOpen}>
-      <main className="matrix" hidden={showCalendarOnly} aria-label="艾森豪威尔任务矩阵">
-        {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources} scheduleByTask={scheduleByTask}
-          tasks={tasks.filter(task => task.quadrant === quadrant && (settings.showCompleted || !task.completed))}
-          focusId={focusId} fontSize={settings.fontSize} onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
-          onPlace={splitView ? onPlaceTask : undefined} onPlaceEvent={splitView ? onPlaceEvent : undefined} />)}
-      </main>
+      <div className="matrix-column" hidden={showCalendarOnly}>
+        {focusedQuadrant && <FocusedQuadrantNav active={focusedQuadrant} tasks={tasks} showCompleted={settings.showCompleted}
+          onSelect={setFocusedQuadrant} onExit={() => setFocusedQuadrant(null)} />}
+        <main className={`matrix${focusedQuadrant ? ' has-focused-quadrant' : ''}`} aria-label="艾森豪威尔任务矩阵">
+          {quadrants.map(quadrant => <Quadrant key={quadrant} quadrant={quadrant} sources={sources} scheduleByTask={scheduleByTask}
+            tasks={tasks.filter(task => task.quadrant === quadrant && (settings.showCompleted || !task.completed))}
+            focusId={focusId} fontSize={settings.fontSize}
+            isFocused={focusedQuadrant === quadrant} hiddenByFocus={Boolean(focusedQuadrant && focusedQuadrant !== quadrant)}
+            onToggleFocus={() => setFocusedQuadrant(current => current === quadrant ? null : quadrant)}
+            onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
+            onPlace={splitView ? onPlaceTask : undefined} onPlaceEvent={splitView ? onPlaceEvent : undefined} />)}
+        </main>
+      </div>
       <div className="assistant-dates" ref={datePanel} hidden={!splitView && !showCalendarOnly} onDragOverCapture={event => {
         if (event.dataTransfer.types.includes('text/task-id')) event.preventDefault();
       }} onDropCapture={event => {
@@ -737,9 +761,42 @@ export default function App() {
       </div>
     </div>
     </div></div>
-    {settingsOpen && <SettingsModal settings={settings} onChange={onSettingsChange} onClose={() => setSettingsOpen(false)} onRecords={() => {setSettingsOpen(false); void openHistory();}} onCloud={() => {setSettingsOpen(false); setCloudOpen(true);}} onImport={() => {setSettingsOpen(false); openImport();}} />}
-    {historyOpen && <RecordsModal records={completedTasks} onClose={() => setHistoryOpen(false)} onSaveVersion={saveVersion} onRestore={restoreVersion} />}
+    {settingsOpen && <SettingsModal settings={settings} onChange={onSettingsChange} onClose={() => setSettingsOpen(false)} onRecords={() => {setSettingsOpen(false); void openHistory('history');}} onCloud={() => {setSettingsOpen(false); setCloudOpen(true);}} onImport={() => {setSettingsOpen(false); openImport();}} />}
+    {historyOpen && <RecordsModal initialSection={recordsTab} records={completedTasks} onClose={() => setHistoryOpen(false)} onSaveVersion={saveVersion} onRestore={restoreVersion} />}
     {cloudOpen && <CloudShareModal status={cloud.status} busy={cloud.busy} onClose={() => setCloudOpen(false)} onSync={cloud.sync} onToggle={cloud.toggle} onEditing={cloud.editing} onRotate={cloud.rotate} />}
+    {commandOpen && <CommandPalette tasks={tasks} agenda={agenda} completedTasks={completedTasks} dailyMemos={dailyMemos} dailyDiaries={dailyDiaries}
+      today={today} calendarOpen={section === 'today' && showCalendarOnly} showCompleted={settings.showCompleted}
+      onClose={() => setCommandOpen(false)}
+      onJumpTask={task => {
+        setImportOpen(false); setSection('today'); setCalendarOnly(false);
+        if (task.completed && !settings.showCompleted) onSettingsChange({ ...settings, showCompleted: true });
+        if (focusedQuadrant && focusedQuadrant !== task.quadrant) setFocusedQuadrant(task.quadrant);
+        setFocusId(task.id);
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-task-id="${task.id}"] .task-text`)?.focus());
+      }}
+      onJumpDate={date => {
+        setImportOpen(false); setSection('today');
+        if (!splitView) setCalendarOnly(true);
+        setPlaced({ date, mode: 'periods' });
+      }}
+      onNewTask={quadrant => {
+        setImportOpen(false); setSection('today'); setCalendarOnly(false);
+        if (focusedQuadrant && focusedQuadrant !== quadrant) setFocusedQuadrant(quadrant);
+        addTask(quadrant);
+      }}
+      onOpenCapture={() => {
+        if (!importOpen) setImportSeed(undefined);
+        setImportOpen(true); setCaptureOpen(true);
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
+      }}
+      onOpenImport={openImport}
+      onGoSection={target => { if (target === 'reader') toggleReader(); else go(target); }}
+      onToggleCalendar={toggleCalendar}
+      onToggleCompletedVisible={() => onSettingsChange({ ...settings, showCompleted: !settings.showCompleted })}
+      onSaveVersion={() => void saveFromMain()}
+      onOpenRecords={tab => void openHistory(tab)}
+      onOpenCloud={() => setCloudOpen(true)}
+      onOpenSettings={() => setSettingsOpen(true)} />}
     </div>
   </div>;
 }

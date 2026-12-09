@@ -35,7 +35,9 @@ export function SettingsModal({ settings, onChange, onClose, onRecords, onCloud,
         (event.shiftKey ? last : first).focus();
       }
     }}>
-      <div className="modal-header"><h2 id="settings-title">设置</h2><button type="button" onClick={onClose} aria-label="关闭设置">×</button></div>
+      <div className="modal-header"><h2 id="settings-title">设置</h2><button type="button" onClick={onClose} aria-label="关闭设置">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      </button></div>
       <div className="settings-list">
         <h3 className="settings-group-title">窗口与启动</h3>
         <label className="setting-row"><span><strong>开机启动</strong><small>登录 Windows 后自动打开</small></span><input type="checkbox" checked={settings.autostart} onChange={(e) => update('autostart', e.target.checked)} /></label>

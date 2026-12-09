@@ -5,7 +5,7 @@
   gap: 8px;
 }
 
-.chat-preview-title input[type="checkbox"] { accent-color: var(--chat-accent); }
+.chat-preview-title input[type="checkbox"] { accent-color: var(--brand-accent); }
 
 .chat-options, .chat-row-options, .chat-preview-meta {
   margin: 8px 0 0;
@@ -17,12 +17,13 @@
   grid-column: 1 / -1;
   margin: 0;
   padding: 12px 16px;
-  border: 1px solid var(--chat-line);
-  border-radius: 12px;
+  border: 1px solid var(--border-specular);
+  border-radius: var(--radius-lg);
   background: var(--chat-surface);
+  box-shadow: 0 0 0 1px rgba(212, 204, 190, 0.5);
 }
-.chat-options > summary { color: var(--chat-accent); font-weight: 600; }
-.chat-row-options { color: var(--chat-accent); }
+.chat-options > summary { color: var(--brand-accent); font-weight: 650; }
+.chat-row-options { color: var(--brand-accent); }
 .chat-preview-fields, .chat-time-fields, .chat-time-modes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -34,23 +35,23 @@
 .chat-preview-fields :is(.chat-time-fields, .chat-time-modes, .chat-include-agenda) { grid-column: 1 / -1; }
 .chat-preview-fields .chat-include-agenda { display: flex; align-items: center; }
 .chat-time-modes .chat-button { white-space: normal; }
-.chat-time-modes .chat-button[aria-pressed='true'] { background: #dceee2; border-color: #87af95; }
-.chat-clock-input[aria-invalid='true'] { border-color: #ac624f; }
+.chat-time-modes .chat-button[aria-pressed='true'] { background: var(--brand-tint); border-color: rgba(47, 111, 85, 0.42); color: var(--brand-accent); }
+.chat-clock-input[aria-invalid='true'] { border-color: var(--danger-ink); }
 .chat-row-actions { display: flex; align-items: start; gap: 8px; margin-top: 6px; }
 .chat-row-actions .chat-source-evidence { flex: 1; min-width: 0; }
 .chat-row-actions button { margin-inline-start: auto; }
 .chat-schedule-conflicts {
   margin-top: 9px;
   padding: 8px 10px;
-  border: 1px solid #d9e5dc;
-  border-radius: 7px;
-  background: #f8fbf8;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.78);
   color: var(--chat-muted);
   font-size: 12px;
 }
-.chat-schedule-conflicts[data-confirmed='true'] { border-color: #e8d6b9; background: #fff5e3; color: #654420; }
+.chat-schedule-conflicts[data-confirmed='true'] { border-color: #e2c89c; background: #fdf5e6; color: #6e4a1b; }
 .chat-conflict-list { list-style: none; margin: 4px 0 0; padding: 0; }
-.chat-conflict-list li { display: grid; gap: 2px; padding: 4px 0; border-top: 1px solid rgb(116 100 77 / .19); line-height: 1.45; overflow-wrap: anywhere; }
+.chat-conflict-list li { display: grid; gap: 2px; padding: 4px 0; border-top: 1px solid rgba(116, 100, 77, 0.16); line-height: 1.45; overflow-wrap: anywhere; }
 .chat-conflict-list :is(time, .chat-conflict-time) { font-variant-numeric: tabular-nums; }
 .chat-conflict-text { white-space: pre-wrap; }
 .chat-conflict-text small { display: block; font-size: 11px; }
@@ -59,48 +60,19 @@
 .chat-option-fields p { margin: 0; }
 .chat-option-notes { margin: 0; padding-inline-start: 18px; }
 .chat-option-fields input[type="date"], .chat-option-fields select, .chat-model-select {
-  border: 1px solid #c5d9cc;
-  border-radius: 5px;
-  background: #fff;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: #ffffff;
   color: inherit;
-  padding: 3px 5px;
+  padding: 4px 6px;
   max-width: 100%;
 }
 
-.chat-source-evidence {
-  margin: 8px 0;
-  color: var(--chat-muted);
-  font-size: 12px;
-}
-
+.chat-source-evidence { margin: 8px 0; color: var(--chat-muted); font-size: 12px; }
 .chat-import summary { width: fit-content; cursor: pointer; }
-
-.chat-source-evidence p {
-  margin: 5px 0 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  max-height: 14rem;
-  overflow: auto;
-}
-
+.chat-source-evidence p { margin: 5px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 14rem; overflow: auto; }
 .chat-import-images li { flex-wrap: wrap; }
-
-.chat-import-images .chat-screenshot {
-  cursor: zoom-in;
-  padding: 2px;
-}
-
-.chat-screenshot img {
-  display: block;
-  width: 46px;
-  height: 46px;
-  object-fit: contain;
-}
-
+.chat-import-images .chat-screenshot { cursor: zoom-in; padding: 2px; }
+.chat-screenshot img { display: block; width: 46px; height: 46px; object-fit: contain; border-radius: 4px; }
 .chat-screenshot[aria-expanded="true"] { cursor: zoom-out; }
-.chat-screenshot[aria-expanded="true"] img {
-  width: auto;
-  height: auto;
-  max-width: min(260px, 60vw);
-  max-height: 360px;
-}
+.chat-screenshot[aria-expanded="true"] img { width: auto; height: auto; max-width: min(260px, 60vw); max-height: 360px; }
