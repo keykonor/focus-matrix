@@ -77,7 +77,7 @@ npm run build
 每个分支的提交和每个 PR 都配置源码与测试检查；Windows 流程另外验证原生持久化、跨日归档和安装升级的数据保留。
 **没有每周扫描或定时维护任务。** 配置与实际运行结果见 [Actions](https://github.com/keykonor/focus-matrix/actions)，详细约定见 [维护机制](docs/MAINTENANCE.md)。
 
-[开发与正式构建](docs/development.md) · [贡献指南](CONTRIBUTING.md) · [技术审计记录](docs/security/technical-review-20261023.md) · [历史版本清单](docs/version-history.md)
+[项目文档索引](docs/index.md) · [开发与正式构建](docs/development.md) · [贡献指南](CONTRIBUTING.md) · [技术审计记录](docs/security/technical-review-20261023.md) · [历史版本清单](docs/version-history.md)
 
 ## 反馈与许可
 
