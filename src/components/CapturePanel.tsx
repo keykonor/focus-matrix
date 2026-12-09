@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { parseCapture, readyCapture, type CaptureDraft } from '../captureModel';
 import { quadrantNames, quadrants, type QuadrantType, type MemoPeriod } from '../types';
 import { useCaptureVoice } from '../useCaptureVoice';
@@ -14,6 +14,7 @@ interface Props {
   importContext: ImportContext;
 }
 const captureLimit = 12000;
+const voiceHoldMs = 480;
 export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpenImport, importContext }: Props) {
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<CaptureDraft[]>([]);
@@ -22,6 +23,8 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
   const [message, setMessage] = useState('');
   const [request, setRequest] = useState<{ text: string; transcribed: boolean }>();
   const field = useRef<HTMLTextAreaElement>(null);
+  const stopRecording = useRef<HTMLButtonElement>(null);
+  const voiceHold = useRef<{ id: number; x: number; y: number; timer: number } | undefined>(undefined);
   const zone = useRef<HTMLElement>(null);
   const saving = useRef(false);
   const composing = useRef(false);
@@ -48,8 +51,48 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
     setRequest({ text: value, transcribed: true });
   });
   const locked = busy || Boolean(voice.stage);
+  const canStartVoice = open && !locked && voice.available !== undefined;
+  const clearVoiceHold = useCallback(() => {
+    window.clearTimeout(voiceHold.current?.timer);
+    voiceHold.current = undefined;
+  }, []);
+  const startVoice = () => {
+    if (!canStartVoice || composing.current || document.hidden) return;
+    void voice.start(() => {
+      setMessage('');
+      setRequest(undefined);
+    });
+  };
+  const holdForVoice = (event: PointerEvent<HTMLTextAreaElement>) => {
+    if (!canStartVoice || composing.current || !event.isPrimary || event.button !== 0) return;
+    const { right, bottom } = event.currentTarget.getBoundingClientRect();
+    if (right - event.clientX < 16 && bottom - event.clientY < 16) return;
+    clearVoiceHold();
+    voiceHold.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      timer: window.setTimeout(() => {
+        clearVoiceHold();
+        startVoice();
+      }, voiceHoldMs),
+    };
+  };
+  const releaseVoiceHold = (event: PointerEvent<HTMLTextAreaElement>) => {
+    if (voiceHold.current?.id === event.pointerId) clearVoiceHold();
+  };
+  useEffect(() => {
+    if (!canStartVoice) return;
+    window.addEventListener('blur', clearVoiceHold);
+    return () => {
+      window.removeEventListener('blur', clearVoiceHold);
+      clearVoiceHold();
+    };
+  }, [canStartVoice, clearVoiceHold]);
   useEffect(() => { if (open && !text.trim()) reference.current = { today, contextDate }; }, [open]);
-  useEffect(() => { if (open && !busy) field.current?.focus(); }, [open, busy]);
+  useEffect(() => {
+    if (!open) return;
+    if (voice.stage === 'recording') stopRecording.current?.focus();
+    else if (!locked) field.current?.focus();
+  }, [open, locked, voice.stage]);
   useEffect(() => { if (!open) setRequest(undefined); }, [open]);
   useLayoutEffect(() => {
     const el = zone.current;
@@ -84,25 +127,41 @@ export function CapturePanel({ open, today, contextDate, onClose, onSave, onOpen
       const files = Array.from(event.clipboardData.files);
       if (files.length) { event.preventDefault(); if (!saving.current && !locked) onOpenImport({ text, files }); }
     }}>
-    <div className="capture-heading"><label htmlFor="capture-input">文字记录</label></div>
-    <textarea ref={field} id="capture-input" aria-label="快速记录内容" rows={2} maxLength={captureLimit} value={text} disabled={locked}
-      placeholder="写下要安排的事情，或使用语音输入…"
-      onChange={event => changeText(event.target.value)}
-      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && !composing.current && !locked) { event.preventDefault(); onClose(); }
-        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
-        event.preventDefault(); if (!event.repeat) void save();
-      }} />
+    <div className="capture-heading">
+      <label htmlFor="capture-input">文字记录</label>
+      {!voice.stage && <span id="capture-voice-hint" title="键盘快捷键 Ctrl+Shift+空格">长按输入框录音</span>}
+    </div>
+    <div className={`capture-input-box${voice.stage ? ' is-voice' : ''}`}>
+      <textarea ref={field} id="capture-input" aria-label="快速记录内容" aria-describedby={voice.stage ? undefined : 'capture-voice-hint'}
+        aria-keyshortcuts="Control+Shift+Space" rows={2} maxLength={captureLimit} value={text} disabled={locked}
+        placeholder="写下要安排的事情…"
+        onChange={event => changeText(event.target.value)}
+        onPointerDown={holdForVoice} onPointerUp={releaseVoiceHold} onPointerLeave={releaseVoiceHold} onPointerCancel={releaseVoiceHold}
+        onPointerMove={event => {
+          const hold = voiceHold.current;
+          if (hold?.id === event.pointerId && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) clearVoiceHold();
+        }}
+        onContextMenu={event => { if (voiceHold.current && event.button !== 2) event.preventDefault(); }}
+        onBlur={clearVoiceHold} onDragStart={clearVoiceHold}
+        onCompositionStart={() => { clearVoiceHold(); composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
+          if (event.code === 'Space' && event.ctrlKey && event.shiftKey && canStartVoice) {
+            event.preventDefault();
+            if (!event.repeat) startVoice();
+            return;
+          }
+          if (event.key === 'Escape' && !locked) { event.preventDefault(); onClose(); }
+          if (event.key !== 'Enter' || event.shiftKey) return;
+          event.preventDefault(); if (!event.repeat) void save();
+        }} />
+      {voice.stage === 'recording' ? <button ref={stopRecording} type="button" className="capture-stop-recording"
+        onClick={voice.finish} onKeyDown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); void voice.cancel(); }
+        }}><span aria-hidden="true" />录音中 · 点击结束</button> : voice.stage &&
+        <div className="capture-voice-pending">{voice.stage === 'starting' ? '正在启动麦克风…' : '正在处理语音…'}</div>}
+    </div>
     <div className="capture-input-actions">
-      {open && <button type="button" className="chat-voice-action"
-        disabled={busy || voice.available === undefined || voice.stage === 'starting' || voice.stage === 'transcribing'}
-        onClick={() => voice.stage === 'recording' ? voice.finish() : void voice.start(() => {
-          setMessage('');
-          setRequest(undefined);
-        })}>
-        {voice.stage === 'recording' ? '结束录音并提取' : '语音输入'}
-      </button>}
       {open && voice.canCancel && <button type="button" className="chat-voice-cancel"
         onClick={() => void voice.cancel()}>{voice.stage === 'recording' ? '取消录音' : '取消转写'}</button>}
       {open && <select aria-label="语音转写方式" value={voice.provider} disabled={locked || voice.available === undefined}

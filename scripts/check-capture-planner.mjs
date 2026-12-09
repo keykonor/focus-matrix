@@ -161,6 +161,7 @@ acceptance: try {
     await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).agenda.events.some(event => event.text === '布局验收')");
     assert.equal(await evaluate("document.querySelector('#capture-input').value"), '');
     assert.equal(await evaluate("document.querySelector('#chat-source').value"), '2026年12月9日15:00布局验收');
+    assert.equal(await evaluate("document.querySelector('.capture-panel .chat-voice-action')"), null);
     await capturePointer();
     assert.equal(await evaluate('document.activeElement.id'), 'capture-input');
     await capturePointer(700, 32);
@@ -178,8 +179,22 @@ acceptance: try {
     assert.deepEqual(await evaluate("window.interactionCheck.voiceActions.filter(action => action.command === 'stop_chat_voice').map(action => action.discard)"),
       [true], 'a finish action in the same render cannot submit a cancelled recording');
     assert.equal(await evaluate("window.interactionCheck.chatInputs.length"), 2, 'the cancelled recording never reaches the extraction model');
+    await evaluate("sessionStorage.setItem('chat-check-model-output', JSON.stringify({events:[{title:'云端联调会议',kind:'event',date:'2026-12-08',time:'15:00',source:'2026年12月8日15:00在K317召开云端联调会议'}]}))");
+    await type('#capture-input', '保留已有草稿');
+    await startCaptureVoice();
+    await screenshot('quick-recording-voice-960');
+    await capturePointer();
+    await wait("document.querySelector('#capture-input').value.includes('云端联调会议')");
+    await wait("document.querySelector('.capture-ai-preview .chat-preview-title')");
+    assert.match(await evaluate("JSON.parse(window.interactionCheck.chatInputs.at(-1).input).source"), /保留已有草稿.*云端联调会议/s);
+    assert.equal(await evaluate("window.interactionCheck.voiceActions.at(-1).discard"), false);
+    await focus('#capture-input');
+    await key('Space', 32, 10);
+    await wait("document.activeElement.classList.contains('capture-stop-recording')");
+    await key('Enter', 13);
+    await wait("window.interactionCheck.voiceActions.filter(action => action.command === 'stop_chat_voice' && action.discard === false).length === 2");
     assert.deepEqual(errors, []);
-    check('AI extraction stacks and folds, and quick recording offers voice and model-assisted text with its own preview');
+    check('AI extraction stacks and folds, and the capture input supports typing, hold-to-start, click-to-stop and keyboard recording');
     break acceptance;
   }
   await delay(700);
