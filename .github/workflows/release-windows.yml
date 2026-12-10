@@ -15,7 +15,7 @@ on:
       tag:
         description: Release tag matching the desktop version
         type: string
-        default: v0.4.0
+        default: v0.5.0
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: always
-      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag || 'v0.4.0' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag || 'v0.5.0' }}
       RELEASE_PUBLISH: ${{ inputs.publish }}
       REQUIRE_SIGNPATH: ${{ vars.WINDOWS_SIGNING_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     steps:

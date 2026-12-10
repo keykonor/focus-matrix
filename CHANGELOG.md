@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Add quick capture with press-and-hold recording and editable AI extraction previews.
+- Add weekly reviews with follow-up chat and Word export.
+- Improve calendar views, schedule conversion, autosave and subtask attachments.
+
 ## 0.4.0
 
 - Add structured schedules, repeat rules, reminders and linked quadrant tasks.
