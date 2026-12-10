@@ -70,9 +70,11 @@ export async function openDataStore(): Promise<{ store: LocalDataStore; data: Ap
 
 export async function saveData(store: LocalDataStore, data: AppData): Promise<void> {
   await archiveContent({ tasks: data.tasks, dailyMemos: data.dailyMemos, dailyDiaries: data.dailyDiaries, dailyMemoSchedules: data.dailyMemoSchedules, ...(data.agenda === undefined ? {} : { agenda: data.agenda }) });
-  const patch = createDataPatch(store.baseline, data);
+  // Preserve legacy personal reports and reading excerpts after removing their editing UI.
+  const saved = store.baseline ? { ...data, dailyReports: store.baseline.dailyReports, readingExcerpts: store.baseline.readingExcerpts } : data;
+  const patch = createDataPatch(store.baseline, saved);
   if (Object.keys(patch).length) await invoke('commit_local_data', { patch });
   // Do not advance this baseline if the atomic write failed.
-  store.baseline = structuredClone(data);
+  store.baseline = structuredClone(saved);
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('focus-matrix:content-saved'));
 }

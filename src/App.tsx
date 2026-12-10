@@ -5,7 +5,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { saveWindowState, StateFlags } from '@tauri-apps/plugin-window-state';
 import { AssistantReader } from './components/AssistantReader';
-import { AssistantDay } from './components/AssistantDay';
 import { WeeklyReview } from './components/WeeklyReview';
 import { dateTargetAt, placeBoardEvent, placeBoardTask, placementLabel, type BoardDateTarget } from './boardPlacement';
 import { assistantImport, undoAssistantImport } from './assistantImport';
@@ -23,6 +22,10 @@ import { defaultMemoSchedule, type DailyMemoSchedules, type MemoSchedule } from 
 import { RecordsModal } from './components/RecordsModal';
 import { CommandPalette } from './redesign/CommandPalette';
 import { FocusedQuadrantNav } from './redesign/FocusedQuadrantNav';
+import { PomodoroMiniBar } from './pomodoro/PomodoroMiniBar';
+import { PomodoroOverlay } from './pomodoro/PomodoroOverlay';
+import { BreakScreen } from './pomodoro/BreakScreen';
+import { usePomodoro } from './pomodoro/usePomodoro';
 import { rolloverCompletedTasks, type CompletedTaskRecord } from './completedTasks';
 import { CloudShareModal } from './components/CloudShareModal';
 import { useCloudSharing, type CloudDelivery } from './hooks/useCloudSharing';
@@ -55,15 +58,14 @@ export default function App() {
   const [dailyDiaries, setDailyDiaries] = useState<Record<string,string>>({});
   const [dailyMemoSchedules, setDailyMemoSchedules] = useState<DailyMemoSchedules>();
   const [agenda, setAgenda] = useState<AgendaData>();
-  const [section, setSection] = useState<'today'|'reader'|'week'|'report'>('today');
-  const [dayDate, setDayDate] = useState<string>();
+  const [section, setSection] = useState<'today' | 'reader' | 'week'>('today');
   const [calendarOnly, setCalendarOnly] = useState(false);
   const [wideWindow, setWideWindow] = useState(() => window.matchMedia(wideWindowQuery).matches);
   const [maximized, setMaximized] = useState(false);
   const datePanel = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ date: string; mode: MemoSchedule['mode'] }>();
   const [readerOpened, setReaderOpened] = useState(false);
-  const readerReturn = useRef<'today' | 'week' | 'report'>('today');
+  const readerReturn = useRef<'today' | 'week'>('today');
   const splitView = wideWindow || maximized;
   const monthPreview = maximized;
   const showCalendarOnly = !splitView && calendarOnly;
@@ -89,8 +91,6 @@ export default function App() {
   const [weekOpened, setWeekOpened] = useState(false);
   const [weeklyReviewProfileId, setWeeklyReviewProfileId] = useState<string>();
   const [weeklyReviews, setWeeklyReviews] = useState<AppData['weeklyReviews']>();
-  const [dailyReports, setDailyReports] = useState<AppData['dailyReports']>();
-  const [readingExcerpts, setReadingExcerpts] = useState<AppData['readingExcerpts']>();
   const [importOpen, setImportOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const captureButton = useRef<HTMLButtonElement>(null);
@@ -114,13 +114,14 @@ export default function App() {
   const [saveError, setSaveError] = useState(false);
   const [savingVersion, setSavingVersion] = useState(false);
   const [saveNotice, setSaveNotice] = useState('');
+  const pomodoro = usePomodoro(setSaveNotice);
   const [updating, setUpdating] = useState(false);
   const [taskSaveRequest, setTaskSaveRequest] = useState(0);
   const savingVersionRef = useRef(false);
   const storeRef = useRef<LocalDataStore | null>(null);
   const updatingRef = useRef(false);
   const rolloverGuard = useRef<string | null>(null);
-  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, weeklyReviewProfileId, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
+  const dataRef = useRef<AppData>({ tasks, settings, dailyMemos, dailyDiaries, weeklyReviews, weeklyReviewProfileId, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay });
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closingRef = useRef(false);
@@ -139,7 +140,7 @@ export default function App() {
   const protectInteraction = (event: SyntheticEvent) => {
     if (!canEdit()) { event.preventDefault(); event.stopPropagation(); }
   };
-  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, dailyReports, weeklyReviews, weeklyReviewProfileId, readingExcerpts, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
+  dataRef.current = { tasks, settings, dailyMemos, dailyDiaries, weeklyReviews, weeklyReviewProfileId, dailyMemoSchedules, agenda, syncMarks, completedTasks, taskDay };
 
   const flushSave = useCallback(async (forUpdate = false, allowRollover = true) => {
     if (restoringRef.current || (updatingRef.current && !forUpdate)) return false;
@@ -237,7 +238,7 @@ export default function App() {
       setTasks(data.tasks);
       setSettings(data.settings);
       setDailyMemos(data.dailyMemos);
-      setDailyDiaries(data.dailyDiaries ?? {}); setDailyReports(data.dailyReports); setWeeklyReviews(data.weeklyReviews); setWeeklyReviewProfileId(data.weeklyReviewProfileId); setReadingExcerpts(data.readingExcerpts);
+      setDailyDiaries(data.dailyDiaries ?? {}); setWeeklyReviews(data.weeklyReviews); setWeeklyReviewProfileId(data.weeklyReviewProfileId);
       setDailyMemoSchedules(data.dailyMemoSchedules);
       setAgenda(data.agenda);
       setSyncMarks(data.syncMarks??{});
@@ -441,7 +442,7 @@ export default function App() {
     try {
       await operation;
       dataRef.current = next;
-      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setReadingExcerpts(next.readingExcerpts); setDailyReports(next.dailyReports); setWeeklyReviews(next.weeklyReviews); setWeeklyReviewProfileId(next.weeklyReviewProfileId); setSaveError(false);
+      setAgenda(next.agenda); setDailyMemoSchedules(next.dailyMemoSchedules); setWeeklyReviews(next.weeklyReviews); setWeeklyReviewProfileId(next.weeklyReviewProfileId); setSaveError(false);
     } catch (error) {
       setSaveError(true); logError('日程批次保存失败', error);
       throw new Error('写入失败，请检查本地存储后重试。');
@@ -608,25 +609,26 @@ export default function App() {
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
         } else if (key === 'p' || event.key === '/') {
           event.preventDefault(); setCommandOpen(open => !open);
+        } else if (event.shiftKey && key === 'f') {
+          event.preventDefault(); pomodoro.setOpen(!pomodoro.open);
         } else if (key === 's') {
           event.preventDefault(); void saveFromMain();
         }
-      } else if (event.key === 'Escape' && focusedQuadrant && !commandOpen && !settingsOpen && !historyOpen && !cloudOpen && !importOpen && section === 'today') {
+      } else if (event.key === 'Escape' && focusedQuadrant && !commandOpen && !pomodoro.open && !settingsOpen && !historyOpen && !cloudOpen && !importOpen && section === 'today') {
         event.preventDefault();
         setFocusedQuadrant(null);
       }
     };
     document.addEventListener('keydown', shortcut);
     return () => document.removeEventListener('keydown', shortcut);
-  }, [canEdit, importOpen, focusedQuadrant, commandOpen, settingsOpen, historyOpen, cloudOpen, section]);
+  }, [canEdit, importOpen, focusedQuadrant, commandOpen, pomodoro, settingsOpen, historyOpen, cloudOpen, section]);
 
-  const go = (view: 'today' | 'week' | 'report') => {
+  const go = (view: 'today' | 'week') => {
     if (!canEdit()) return;
     setImportOpen(false);
     if (view === 'week') setWeekOpened(true);
     setSection(view);
     if (view === 'today') setCalendarOnly(false);
-    else setDayDate(captureDate);
   };
   const toggleReader = () => {
     if (!canEdit()) return;
@@ -651,15 +653,6 @@ export default function App() {
   }, [section, importOpen, canEdit]);
   const extractSelection = (text: string, date: string, source?: string) => {
     captureToImport({ text, referenceDate: date, source });
-  };
-  const saveExcerpt = async (text: string, _date: string, source: string) => {
-    try {
-      const current = dataRef.current;
-      const rows = current.readingExcerpts ?? [];
-      if (!rows.some(row => row.date === today && row.text === text && row.source === source))
-        await commitAgenda({ ...current, readingExcerpts: [...rows, { date: today, text, source }] });
-      setSaveNotice('已加入今日阅读摘录');
-    } catch { throw Error('摘录未保存，请重试'); }
   };
   const toggleWindowSize = async () => {
     try {
@@ -701,13 +694,14 @@ export default function App() {
       onClickCapture={protectInteraction} onKeyDownCapture={protectInteraction} onDragStartCapture={protectInteraction} onDropCapture={protectInteraction}>
     <div className={splitView ? 'assistant-frame split-view' : 'assistant-frame'}><div className="assistant-surface">
     <TitleBar onSettings={() => setSettingsOpen(true)} importButtonRef={captureButton}
-      today={today} calendarOpen={section === 'today' && showCalendarOnly} onCalendar={toggleCalendar} onCommand={() => setCommandOpen(true)} onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
+      today={today} calendarOpen={section === 'today' && showCalendarOnly} onCalendar={toggleCalendar} onCommand={() => setCommandOpen(true)}
+      pomodoro={<PomodoroMiniBar controller={pomodoro} disabled={interactionLocked} />}
+      onImport={openImport} onSave={() => void saveFromMain()} saving={savingVersion} disabled={interactionLocked}
       navigation={<nav className="assistant-navigation" aria-label="工作区">
         <button className="assistant-reading-entry" type="button" aria-pressed={section === 'reader'} onClick={toggleReader}>AI 阅读</button>
         {section === 'reader' ? <button type="button" onClick={toggleReader}>← 返回</button> :
           <>{section !== 'today' && <button type="button" onClick={() => go('today')}>← 首页</button>}
-          <button type="button" aria-pressed={section === 'week'} onClick={() => go('week')}>每周整理</button>
-          <button type="button" aria-pressed={section === 'report'} onClick={() => go('report')}>日报</button></>}
+          <button type="button" aria-pressed={section === 'week'} onClick={() => go('week')}>每周整理</button></>}
         <button type="button" onClick={() => void toggleWindowSize()}>{maximized ? '退出全屏' : '全屏'}</button>
       </nav>} />
     <main className={importOpen ? 'chat-import' : undefined} hidden={!importOpen} data-capture={captureOpen} aria-label={captureOpen ? '快速记录' : 'AI提取'}>
@@ -722,16 +716,13 @@ export default function App() {
         onClose={() => setCaptureOpen(false)} onSave={saveCapture} onOpenImport={captureToImport} importContext={importContext} />
       {importOpen && <div hidden={captureOpen}><ChatImportPanel {...importContext} today={today} seed={importSeed} suspended={captureOpen} /></div>}
     </main>
-    {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader active={section === 'reader' && !importOpen} expanded={splitView} today={today} onExtract={extractSelection} onExcerpt={saveExcerpt} /></div>}
+    {readerOpened && <div className="assistant-reader-panel" hidden={section !== 'reader' || importOpen}><AssistantReader active={section === 'reader' && !importOpen} expanded={splitView} today={today} onExtract={extractSelection} /></div>}
     {weekOpened && <WeeklyReview active={!importOpen && section === 'week'} today={today} tasks={tasks} archived={completedTasks}
       agenda={agenda} saved={weeklyReviews} onSave={async (week, record) => {
         const current = dataRef.current;
         await commitAgenda({ ...current, weeklyReviewProfileId: current.weeklyReviewProfileId ?? crypto.randomUUID(),
           weeklyReviews: { ...current.weeklyReviews, [week]: record } });
       }} />}
-    {!importOpen && section === 'report' && <AssistantDay date={dayDate ?? today} today={today} tasks={storeRef.current?.baseline?.tasks ?? tasks} completedTasks={completedTasks}
-      agenda={agenda} reports={dailyReports} excerpts={readingExcerpts} onDateChange={setDayDate}
-      onSaveReport={async (date, text) => { const current = dataRef.current; await commitAgenda({ ...current, dailyReports: { ...current.dailyReports, [date]: text } }); }} />}
     <div className="assistant-columns" hidden={section !== 'today' || importOpen}>
       <div className="matrix-column" hidden={showCalendarOnly}>
         {focusedQuadrant && <FocusedQuadrantNav active={focusedQuadrant} tasks={tasks} showCompleted={settings.showCompleted}
@@ -743,6 +734,7 @@ export default function App() {
             isFocused={focusedQuadrant === quadrant} hiddenByFocus={Boolean(focusedQuadrant && focusedQuadrant !== quadrant)}
             onToggleFocus={() => setFocusedQuadrant(current => current === quadrant ? null : quadrant)}
             onAdd={addTask} onChange={updateTask} onDelete={deleteTask} onMove={moveTask}
+            onFocusTask={id => pomodoro.focusTask(id, true)}
             onPlace={splitView ? onPlaceTask : undefined} onPlaceEvent={splitView ? onPlaceEvent : undefined} />)}
         </main>
       </div>
@@ -791,6 +783,7 @@ export default function App() {
         setImportOpen(true); setCaptureOpen(true);
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('#capture-input')?.focus());
       }}
+      onOpenPomodoro={() => pomodoro.setOpen(true)}
       onOpenImport={openImport}
       onGoSection={target => { if (target === 'reader') toggleReader(); else go(target); }}
       onToggleCalendar={toggleCalendar}
@@ -799,6 +792,9 @@ export default function App() {
       onOpenRecords={tab => void openHistory(tab)}
       onOpenCloud={() => setCloudOpen(true)}
       onOpenSettings={() => setSettingsOpen(true)} />}
+    {pomodoro.open && <PomodoroOverlay controller={pomodoro} tasks={tasks}
+      onCompleteTask={(id, completed) => updateTask(id, { completed }, true)} />}
+    {pomodoro.fallbackBreak && <BreakScreen options={pomodoro.fallbackBreak} />}
     </div>
   </div>;
 }

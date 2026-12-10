@@ -23,9 +23,10 @@ interface Props {
   onDelete: (id: string) => void;
   onEnter: (quadrant: QuadrantType, afterId: string) => void;
   onMove: (id: string, quadrant: QuadrantType) => void;
+  onFocusTask?: (id: string) => void;
 }
 
-export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize, onChange, onDelete, onEnter, onMove }: Props) {
+export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize, onChange, onDelete, onEnter, onMove, onFocusTask }: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const taskRef = useRef(task); taskRef.current = task;
   const imagePending = useRef(false);
@@ -195,6 +196,10 @@ export function TaskItem({ task, source, scheduleLabel, onPlace, focus, fontSize
       }}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
       </button>
+      {onFocusTask && !task.completed && <button type="button" className="task-focus-button" aria-label="对此任务开启番茄钟专注" title="开启番茄钟专注"
+        onMouseDown={event => event.preventDefault()} onClick={() => onFocusTask(task.id)}>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2v9.6a.6.6 0 0 0 .92.5l7.7-4.8a.6.6 0 0 0 0-1L5.42 2.7a.6.6 0 0 0-.92.5z" /></svg>
+      </button>}
       <QuickQuadrantPicker current={task.quadrant} onMove={q => onMove(task.id, q)} />
       <button type="button" className="delete-button" disabled={addingImage} onClick={() => onDelete(task.id)} aria-label="删除任务" title="删除任务">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>

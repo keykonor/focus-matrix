@@ -32,34 +32,8 @@
 .assistant-day :is(button, input, textarea):focus-visible { outline: 2px solid rgba(47, 111, 85, 0.45); outline-offset: 2px; }
 .assistant-day-heading, .assistant-day-subhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .assistant-day-heading { margin-bottom: 16px; }
-.assistant-day-heading label, .assistant-day-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.assistant-day-heading label { font-size: .875em; color: var(--ink-secondary); }
-.assistant-day-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; align-items: start; }
-.assistant-day-columns > section,
-.assistant-day-report {
-  background: var(--surface-sheet);
-  border: 1px solid var(--border-specular);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 0 0 1px rgba(212, 204, 190, 0.52), 0 6px 20px rgba(36, 31, 24, 0.04);
-  padding: clamp(14px, 2vw, 20px);
-  min-width: 0;
-}
-.assistant-day-columns :is(h3, h4) { margin-bottom: 10px; }
-.assistant-day-schedule, .assistant-day-tasks { margin: 0; padding: 0; list-style: none; }
-.assistant-day-schedule li { padding: 9px 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; border-bottom: 1px solid var(--border-faint); }
-.assistant-day-schedule li span, .assistant-day-subhead span { font-size: .86em; color: var(--ink-secondary); }
-.assistant-day-schedule li strong { font-weight: 550; overflow-wrap: anywhere; }
-.assistant-day-tasks { display: grid; gap: 6px; }
-.assistant-day-tasks button { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; text-align: left; overflow-wrap: anywhere; }
-.assistant-day-tasks small { font-size: .82em; color: var(--ink-muted); }
-.assistant-day-conflicts, .assistant-day-replace, .assistant-day-plan-form { margin-top: 14px; padding: 12px; border-radius: 10px; }
-.assistant-day-conflicts { background: #fdf5e6; border: 1px solid #e4cca0; color: #6e4a1b; }
-.assistant-day-conflicts ul { padding-left: 1.3em; margin: 4px 0 0; overflow-wrap: anywhere; }
-.assistant-day-plan-form, .assistant-day-replace { background: rgba(244, 240, 232, 0.72); border: 1px solid var(--border-soft); overflow-wrap: anywhere; }
-.assistant-day-plan-form fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; align-items: end; gap: 10px; min-width: 0; }
-.assistant-day-plan-form label { display: grid; gap: 3px; font-size: .9em; }
-.assistant-day-plan-form .assistant-day-actions { width: 100%; }
-.assistant-day-report textarea { box-sizing: border-box; width: 100%; min-height: 12em; resize: vertical; line-height: 1.65; padding: 12px; margin: 12px 0; }
+.assistant-day-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.assistant-day-subhead span { font-size: .86em; color: var(--ink-secondary); }
 .assistant-day [role=alert], .assistant-day [role=status] { margin-top: 8px; }
 .assistant-day [role=alert] { color: var(--danger-ink); }
 .weekly-review h2 { margin: 0; font-size: 20px; font-weight: 700; }

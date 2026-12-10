@@ -28,8 +28,9 @@ interface Props {
   onJumpDate: (date: string) => void;
   onNewTask: (quadrant: QuadrantType) => void;
   onOpenCapture: () => void;
+  onOpenPomodoro?: () => void;
   onOpenImport: () => void;
-  onGoSection: (section: 'today' | 'week' | 'report' | 'reader') => void;
+  onGoSection: (section: 'today' | 'week' | 'reader') => void;
   onToggleCalendar: () => void;
   onToggleCompletedVisible: () => void;
   onSaveVersion: () => void;
@@ -40,7 +41,7 @@ interface Props {
 
 export function CommandPalette({
   tasks, agenda, completedTasks, dailyMemos, dailyDiaries, today, calendarOpen, showCompleted,
-  onClose, onJumpTask, onJumpDate, onNewTask, onOpenCapture, onOpenImport, onGoSection,
+  onClose, onJumpTask, onJumpDate, onNewTask, onOpenCapture, onOpenPomodoro, onOpenImport, onGoSection,
   onToggleCalendar, onToggleCompletedVisible, onSaveVersion, onOpenRecords, onOpenCloud, onOpenSettings,
 }: Props) {
   const [query, setQuery] = useState('');
@@ -59,6 +60,11 @@ export function CommandPalette({
         label: '打开快速记录（支持自然语言时间与象限识别）',
         badge: 'Ctrl+K', run: () => { onClose(); onOpenCapture(); },
       },
+      ...(onOpenPomodoro ? [{
+        id: 'act-pomodoro', group: '快捷工作台',
+        label: '打开番茄钟 / 专注模式（支持心流与自由倒计时）',
+        badge: 'Ctrl+Shift+F', run: () => { onClose(); onOpenPomodoro(); },
+      }] : []),
       {
         id: 'act-new-q2', group: '快捷工作台',
         label: '在「重要紧急」新建一条任务',
@@ -80,11 +86,6 @@ export function CommandPalette({
         id: 'act-week', group: '工作区切换',
         label: '前往「每周整理」周报视图',
         run: () => { onClose(); onGoSection('week'); },
-      },
-      {
-        id: 'act-report', group: '工作区切换',
-        label: '前往「日报」今日复盘视图',
-        run: () => { onClose(); onGoSection('report'); },
       },
       {
         id: 'act-reader', group: '工作区切换',
@@ -195,7 +196,7 @@ export function CommandPalette({
   }, [
     query, tasks, agenda, completedTasks, dailyMemos, dailyDiaries, today,
     calendarOpen, showCompleted, onClose, onJumpTask, onJumpDate,
-    onNewTask, onOpenCapture, onOpenImport, onGoSection, onToggleCalendar,
+    onNewTask, onOpenCapture, onOpenPomodoro, onOpenImport, onGoSection, onToggleCalendar,
     onToggleCompletedVisible, onSaveVersion, onOpenRecords, onOpenCloud, onOpenSettings,
   ]);
 

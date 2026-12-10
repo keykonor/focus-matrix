@@ -9,7 +9,6 @@ import './assistantReader.css';
 export { loadReaderHomeSummary } from '../readerLibrary';
 interface ReaderActions {
   onExtract: (text: string, date: string, source: string) => void;
-  onExcerpt?: (text: string, date: string, source: string) => void | Promise<void>;
 }
 
 interface ReaderArticleProps extends ReaderActions {
@@ -21,7 +20,7 @@ interface ReaderArticleProps extends ReaderActions {
   jump: (line: number) => void;
 }
 
-function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExtract, onExcerpt }: ReaderArticleProps) {
+function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExtract }: ReaderArticleProps) {
   const [selection, setSelection] = useState({ text: '', line: 0 });
   const [query, setQuery] = useState('');
   const [hit, setHit] = useState(-1);
@@ -92,10 +91,6 @@ function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExt
       <span title={selection.text}>“{selection.text}”</span>
       <button onClick={() => onExtract(selection.text, excerptDate(issue, blocks, selection.line), source)}>安排</button>
       <button onClick={() => { setQuery(selection.text); setHit(-1); }}>查找选段</button>
-      {onExcerpt && <button onClick={async () => {
-        try { await onExcerpt(selection.text, issue.date, source); if (alive.current) setNotice('已加入个人日报摘录。'); }
-        catch (e) { if (alive.current) setNotice(String(e)); }
-      }}>加入日报</button>}
     </div>}
     {asking && <section className="reader-ask" aria-label="本机阅读问答">
       <form onSubmit={e => { e.preventDefault(); void ask(); }}>
@@ -108,7 +103,7 @@ function ReaderArticle({ issue, blocks, headings, expanded, article, jump, onExt
   </div>;
 }
 
-export function AssistantReader({ onExtract, onExcerpt, active, expanded, today }: ReaderActions & { active: boolean; expanded: boolean; today: string }) {
+export function AssistantReader({ onExtract, active, expanded, today }: ReaderActions & { active: boolean; expanded: boolean; today: string }) {
   const [published, setPublished] = useState<ReaderIssue[]>([]);
   const [manual, setManual] = useState(manualIssues);
   const [id, setId] = useState(() => readerSetting('current'));
@@ -223,7 +218,7 @@ export function AssistantReader({ onExtract, onExcerpt, active, expanded, today 
         issues={issues} current={shown} headings={headings} onMonth={setViewedMonth} onDate={selectDate} onIssue={selectIssue} onJump={jump} />}
       <div className="reader-issue" style={size ? { '--reader-mail-size': size + 'px' } as CSSProperties : undefined}>
         {shown ? <ReaderArticle key={shown.publicationId} issue={shown} blocks={blocks} headings={headings}
-          expanded={expanded} article={article} jump={jump} onExtract={onExtract} onExcerpt={onExcerpt} />
+          expanded={expanded} article={article} jump={jump} onExtract={onExtract} />
           : !loading && <p className="reader-empty">{issues.length || emptyDate ? '当天暂无日报。选择带圆点的日期查看。'
             : '选择 ai-daily-reader 的资料目录，或导入 Markdown、TXT 原稿及阅读室 JSON 备份。'}</p>}
       </div>

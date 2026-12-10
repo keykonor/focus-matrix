@@ -871,7 +871,7 @@ acceptance: try {
       await evaluate(`sessionStorage.removeItem('window-check-fullscreen'); sessionStorage.removeItem('window-check-maximized'); sessionStorage.setItem('calendar-check-data', ${JSON.stringify(JSON.stringify(previous))})`);
     }
   });
-  await regression('Split home, bidirectional pointer drag, reader back and report round trip', async () => {
+  await regression('Split home, bidirectional pointer drag and reader round trip', async () => {
     const issue = { publicationId:'board-fixture', date:today, edition:1,
       text:'# 测试刊期\n\n## 评审事项\n\n评审会在 K317，今天下午三点核对整合流程。' };
     const priorDate = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2, 12)).toISOString().slice(0, 10);
@@ -942,8 +942,7 @@ acceptance: try {
     await press('.reader-ask button','提问');
     await wait("document.querySelector('.reader-answer')?.textContent.includes('K317')");
     assert.ok(await evaluate("window.interactionCheck.readerQuestions.at(-1).context.includes('K317')"));
-    await press('.reader-selection button','加入日报');
-    await wait("JSON.parse(sessionStorage.getItem('calendar-check-data')).readingExcerpts?.some(e=>e.text.includes('K317'))");
+    assert.ok(await evaluate("!document.querySelector('.reader-selection').textContent.includes('加入日报')"));
     await press('.reader-selection button','安排');
     await wait("document.querySelector('#chat-source')?.value.includes('K317')");
     await click('.chat-back');
@@ -953,10 +952,6 @@ acceptance: try {
     await click('.assistant-reading-entry');
     await click('.assistant-reading-entry');
     await wait("!document.querySelector('.assistant-columns').hidden");
-    await press('.assistant-navigation button','日报');
-    await wait("document.querySelector('[aria-label=个人日报正文]')?.value.includes('K317')");
-    await press('.assistant-day button','保存日报');
-    await wait("Object.values(JSON.parse(sessionStorage.getItem('calendar-check-data')).dailyReports??{}).some(t=>t.includes('K317'))");
   });
   await regression('Weekly Word document, follow-up conversation, automatic refresh and local profiles', async () => {
     const openWeek = () => evaluate("[...document.querySelectorAll('.assistant-navigation button')].find(button=>button.textContent==='每周整理').click()");
