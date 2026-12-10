@@ -4,6 +4,7 @@ import { EMPTY_AGENDA, type CalendarEvent } from './agenda';
 import type { Task } from './types';
 
 const date = '2026-12-09';
+const localNoon = (day: number) => new Date(2026, 11, day, 12).toISOString();
 const task = (id: string, createdAt: string, completedAt?: string): Task => ({
   id, text: id, createdAt, updatedAt: completedAt ?? createdAt, completedAt, completed: Boolean(completedAt),
   quadrant: 'important-urgent',
@@ -22,8 +23,8 @@ describe('weekly review evidence', () => {
     const model = buildWeeklyReview({
       start: weekStart(date), today: date, tasks: [
         task('旧待办', '2026-12-01T12:00:00+08:00'),
-        { ...task('未知日期', '2026-12-07T12:00:00+08:00'), completed: true },
-        task('下周创建', '2026-12-14T12:00:00+08:00'),
+        { ...task('未知日期', localNoon(7)), completed: true },
+        task('下周创建', localNoon(14)),
       ],
       archived: [{ id: 'record', task: done, archivedAt: '2026-12-09T00:01:00+08:00', archivedDate: date }],
       agenda: { ...EMPTY_AGENDA, events: [event('本周例会', date, '旧待办'), event('下周评审', '2026-12-14')] },
