@@ -110,16 +110,32 @@ try {
   const actionLabels = () => evaluate("[...document.querySelectorAll('.title-actions button')].map(button => button.textContent.trim())");
   assert.deepEqual(await actionLabels(), ['AI提取', '保存', '⚙']);
   assert.equal(await evaluate("document.querySelector('.title-bar .title-status') === null"), true);
+  const brandBesideCalendar = () => evaluate(`(() => {
+    const brand = document.querySelector('.title-bar .brand');
+    const mark = brand.querySelector('.brand-mark').getBoundingClientRect();
+    const name = brand.querySelector('span').getBoundingClientRect();
+    const button = document.querySelector('.calendar-button').getBoundingClientRect();
+    return mark.width > 0 && mark.height > 0 && name.width > 0 &&
+      name.right <= button.left && button.left - name.right <= 14 &&
+      mark.top < button.bottom && mark.bottom > button.top;
+  })()`);
+  assert.ok(await brandBesideCalendar(), 'The visible logo and calendar switch remain adjacent at 720px');
+  assert.ok(await evaluate("![...document.querySelectorAll('.assistant-navigation button')].some(button => button.textContent === '日报')"));
+  await key('p', 80, 2);
+  await wait("document.querySelector('.command-palette')");
+  assert.ok(await evaluate("!document.querySelector('.command-palette').textContent.includes('日报')"));
+  await key('Escape', 27);
+  await wait("!document.querySelector('.command-palette')");
 
   await click('.calendar-button');
-  await wait("document.querySelector('.calendar-panel')");
+  await wait("document.querySelector('.calendar-panel')?.getClientRects().length && document.querySelector('.calendar-button[aria-label=切到四宫格]')");
   assert.deepEqual(await actionLabels(), ['AI提取', '保存', '⚙']);
   await click('.import-button');
   await wait("document.querySelector('.chat-import')");
   await click('.chat-back');
   await wait("!document.querySelector('.chat-import')");
   if (await evaluate("Boolean(document.querySelector('.calendar-panel'))")) await click('.calendar-button');
-  await wait("document.querySelector('.matrix')");
+  await wait("document.querySelector('.matrix')?.getClientRects().length");
   await click('.import-button');
   await wait("document.querySelector('.chat-import')");
   await click('.chat-back');
@@ -163,6 +179,7 @@ try {
   for (const [width, height] of [[520, 360], [720, 480], [1200, 760]]) {
     await size(width, height);
     assert.ok(await fits('.title-bar'), `toolbar width ${width}`);
+    assert.ok(await brandBesideCalendar(), `Logo and switch are adjacent at ${width}px`);
     assert.ok(await evaluate(`document.querySelector('.title-bar').getBoundingClientRect().right - document.querySelector('.title-actions').getBoundingClientRect().right <= 13`));
     await shot(String(width));
   }
@@ -171,6 +188,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 240, deviceScaleFactor: 2, mobile: false });
   assert.equal(await evaluate('devicePixelRatio'), 2);
   assert.ok(await fits('.title-bar'), 'toolbar at zoom');
+  assert.ok(await brandBesideCalendar(), 'Logo and switch stay together at 200% scaling');
   await click('.settings-button');
   await wait("document.querySelector('.settings-modal')");
   assert.ok(await fits('.settings-modal'), 'settings at zoom');

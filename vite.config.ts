@@ -43,5 +43,5 @@ export default defineConfig({
     watch: { ignored: ['**/src-tauri/target/**', '**/.cargo/**', '**/.rustup/**'] },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
-  build: { target: 'chrome105' },
+  build: { target: 'chrome105', rollupOptions: { input: { main: 'index.html', break: 'break.html', water: 'water.html' } } },
 });

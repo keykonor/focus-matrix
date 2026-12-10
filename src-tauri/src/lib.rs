@@ -16,6 +16,7 @@ mod cloud_chat;
 mod schedule_link;
 mod reader;
 mod agenda;
+mod break_screen;
 #[cfg(windows)]
 mod agenda_notifications;
 
@@ -39,8 +40,9 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
-fn claim_single_instance() -> Option<isize> {
-    let name: Vec<u16> = "Local\\FocusMatrix_com_focusmatrix_desktop\0".encode_utf16().collect();
+fn claim_single_instance(identifier: &str) -> Option<isize> {
+    // Keep the original production mutex. Branded/test builds with different stores do not own it.
+    let name: Vec<u16> = format!("Local\\FocusMatrix_{}\0", identifier.replace('.', "_")).encode_utf16().collect();
     let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if mutex == 0 { return Some(0); }
     if std::io::Error::last_os_error().raw_os_error() != Some(183) { return Some(mutex); }
@@ -91,6 +93,7 @@ fn backup_corrupt_store(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
+    break_screen::close_all_break_windows(&app);
     #[cfg(windows)]
     chat_extraction::stop_managed_ollama();
     let _ = app.save_window_state(StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED);
@@ -115,8 +118,9 @@ async fn notify_agenda(app: tauri::AppHandle, title: String, body: String) -> Re
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
     #[cfg(windows)]
-    let Some(_instance_mutex) = claim_single_instance() else { return; };
+    let Some(_instance_mutex) = claim_single_instance(&context.config().identifier) else { return; };
     let launched_at_login = std::env::args().any(|arg| arg == "--autostart");
     tauri::Builder::default()
         .manage(DesktopLayer(AtomicBool::new(false)))
@@ -127,12 +131,13 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_window_state::Builder::default()
             .with_state_flags(StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED)
+            .with_denylist(&break_screen::TRANSIENT_WINDOWS)
             .build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
         ))
-        .invoke_handler(tauri::generate_handler![reader::choose_reader_directory, reader::read_reader_library, schedule_link::read_schedule_link, backup_corrupt_store, quit_app, notify_agenda, set_desktop_layer, task_links::open_task_link, task_images::save_task_image, task_images::read_task_image, task_documents::save_task_document, task_documents::open_task_document, task_documents::paste_task_documents, task_documents::take_dropped_files, task_documents::take_chat_import_files, chat_extraction::ask_reader, chat_extraction::generate_weekly_review, chat_extraction::ask_weekly_review, chat_extraction::extract_chat_events, chat_extraction::cancel_chat_extraction, chat_extraction::install_local_chat_model, cloud_chat::get_cloud_chat_models,
+        .invoke_handler(tauri::generate_handler![reader::choose_reader_directory, reader::read_reader_library, schedule_link::read_schedule_link, backup_corrupt_store, quit_app, notify_agenda, set_desktop_layer, break_screen::open_desktop_water, break_screen::desktop_water_ready, break_screen::open_break_screen, break_screen::break_screen_heartbeat, break_screen::break_screen_ready, break_screen::close_break_screen, task_links::open_task_link, task_images::save_task_image, task_images::read_task_image, task_documents::save_task_document, task_documents::open_task_document, task_documents::paste_task_documents, task_documents::take_dropped_files, task_documents::take_chat_import_files, chat_extraction::ask_reader, chat_extraction::generate_weekly_review, chat_extraction::ask_weekly_review, chat_extraction::extract_chat_events, chat_extraction::cancel_chat_extraction, chat_extraction::install_local_chat_model, cloud_chat::get_cloud_chat_models,
             chat_voice::start_chat_voice, chat_voice::stop_chat_voice, deepseek_voice::deepseek_voice_available,
             deepseek_voice::transcribe_deepseek_voice, deepseek_voice::cancel_deepseek_voice,
             local_data::read_local_data, local_data::commit_local_data, local_data::read_update_request, local_data::finish_update_prepare, local_data::ack_update_restore,
@@ -140,7 +145,7 @@ pub fn run() {
             cloud::get_cloud_status, cloud::configure_cloud, cloud::sync_cloud, cloud::set_cloud_sharing, cloud::rotate_cloud_link, cloud::ack_cloud_applied, cloud::set_share_editing, cloud::create_mobile_pairing, cloud::list_mobile_devices, cloud::revoke_mobile_device, cloud::get_cloud_changes])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(false) = event {
-                if window.app_handle().state::<DesktopLayer>().0.load(Ordering::Relaxed) {
+                if window.label() == "main" && window.app_handle().state::<DesktopLayer>().0.load(Ordering::Relaxed) {
                     #[cfg(windows)]
                     if let Ok(hwnd) = window.hwnd() { let _ = set_window_layer(hwnd.0 as isize, true); }
                 }
@@ -197,7 +202,7 @@ pub fn run() {
                 .build(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to run Focus Matrix");
 }
 

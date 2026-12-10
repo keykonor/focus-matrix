@@ -70,6 +70,15 @@ describe('content history guards the current data', () => {
       ...original.dailyMemos, '2026-10-16': { ...original.dailyMemos['2026-10-16'], evening: 'new' } } }))
       .toEqual({ dailyMemos: { '2026-10-16': { evening: 'new' } } });
   });
+  it('retains legacy personal reports and excerpts during ordinary saves', async () => {
+    const draft: AppData = { tasks: [], dailyMemos: {}, settings: defaultSettings };
+    const dailyReports = { '2026-01-10': 'example' };
+    const readingExcerpts = [{ date: '2026-01-10', text: 'sample', source: 'fixture' }];
+    const store: LocalDataStore = { baseline: { ...draft, dailyReports, readingExcerpts } };
+    await saveData(store, { ...draft, settings: { ...draft.settings, opacity: 80 } });
+    expect(invoke).toHaveBeenCalledWith('commit_local_data', { patch: { settings: { opacity: 80 } } });
+    expect(store.baseline).toMatchObject({ dailyReports, readingExcerpts });
+  });
   it('a load failure never renames the store or initializes blank data', async () => {
     invoke.mockRejectedValue(new Error('Invalid JSON'));
     await expect(openDataStore()).rejects.toThrow('Invalid JSON');

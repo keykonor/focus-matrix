@@ -1,0 +1,7 @@
+.water-burst{position:absolute;bottom:0;left:0;width:100%;height:clamp(90px,38vh,335px);overflow:hidden;pointer-events:none!important;user-select:none;contain:layout paint;z-index:0}
+.water-burst.is-strip{height:100%}.water-burst *{pointer-events:none!important}
+.water-flight,.water-word{position:absolute;left:0;bottom:0;white-space:nowrap}
+.water-word,.water-still{font:750 clamp(17px,1.65vw,30px)/1.2 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.035em;color:#27694f;-webkit-text-stroke:2.8px #fffdf8;paint-order:stroke fill;text-shadow:0 1px 3px #102c254a}
+.water-flight:nth-child(3n+2) .water-word{color:#376e85}.water-flight:nth-child(3n) .water-word{color:#976020}
+.water-still{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:7px;background:#fffdf6;padding:3px 10px;font-size:17px;color:#285c49}.water-burst [hidden]{display:none!important}
+.break-card{z-index:1}

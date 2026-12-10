@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "break-overlay-capability",
+  "description": "Focus Matrix temporary fullscreen break overlay permissions",
+  "windows": ["break-overlay-*", "desktop-water-burst"],
+  "platforms": ["windows"],
+  "permissions": [
+    "core:default"
+  ]
+}

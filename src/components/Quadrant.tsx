@@ -21,9 +21,10 @@ interface Props {
   onChange: (id: string, patch: Partial<Pick<Task, 'text' | 'completed' | 'subtasks'>>, commit?: boolean) => void;
   onDelete: (id: string) => void;
   onMove: (id: string, quadrant: QuadrantType) => void;
+  onFocusTask?: (id: string) => void;
 }
 
-export function Quadrant({ quadrant, sources, scheduleByTask, onPlace, onPlaceEvent, tasks, focusId, fontSize, isFocused, hiddenByFocus, onToggleFocus, onAdd, onChange, onDelete, onMove }: Props) {
+export function Quadrant({ quadrant, sources, scheduleByTask, onPlace, onPlaceEvent, tasks, focusId, fontSize, isFocused, hiddenByFocus, onToggleFocus, onAdd, onChange, onDelete, onMove, onFocusTask }: Props) {
   const [dragOver, setDragOver] = useState(false);
   const pendingCount = tasks.filter(t => !t.completed).length;
   const countLabel = pendingCount === tasks.length ? `${tasks.length}` : `${pendingCount}/${tasks.length}`;
@@ -63,7 +64,7 @@ export function Quadrant({ quadrant, sources, scheduleByTask, onPlace, onPlaceEv
       </div>
     </div>
     <div className="task-list">{tasks.map((task) => <TaskItem key={task.id} task={task} onPlace={onPlace} source={sources?.get(task.id)}
-      scheduleLabel={scheduleByTask?.get(task.id)} focus={focusId === task.id} fontSize={fontSize} onChange={onChange} onDelete={onDelete} onEnter={onAdd} onMove={onMove} />)}</div>
+      scheduleLabel={scheduleByTask?.get(task.id)} focus={focusId === task.id} fontSize={fontSize} onChange={onChange} onDelete={onDelete} onEnter={onAdd} onMove={onMove} onFocusTask={onFocusTask} />)}</div>
     {tasks.length === 0 && <div className="empty-hint" onClick={() => onAdd(quadrant)}>点击这里，记下第一件事</div>}
   </section>;
 }
